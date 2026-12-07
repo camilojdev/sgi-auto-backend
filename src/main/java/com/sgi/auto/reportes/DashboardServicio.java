@@ -135,6 +135,7 @@ public class DashboardServicio {
                 hoy,
                 (int) activas,
                 (int) enReparacion,
+                (int) contarPorEstado(otsMecanico, EstadoOT.ESPERANDO_REPUESTO),
                 (int) listas,
                 (int) entregadasHoy,
                 otsMes.size(),
