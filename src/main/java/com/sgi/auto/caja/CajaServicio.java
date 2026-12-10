@@ -8,7 +8,9 @@ import com.sgi.auto.usuarios.UsuarioRepositorio;
 import com.sgi.auto.usuarios.RolUsuario;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -51,12 +53,12 @@ public class CajaServicio {
                         "No se encontró el usuario con id: " + solicitud.cajeraId()))
                 : usuarioActual;
 
-        // Solo puede haber una sesión abierta a la vez POR CAJERA
+        String mensajeCajaAbierta = abriendoParaOtro
+                ? cajera.getNombreCompleto() + " ya tiene una sesión de caja abierta."
+                : "Ya tienes una sesión de caja abierta. Ciérrela antes de abrir una nueva.";
+
         sesionCajaRepositorio.buscarSesionAbiertaPorCajera(cajera.getId()).ifPresent(s -> {
-            throw new ReglaNegocioExcepcion(
-                    abriendoParaOtro
-                            ? cajera.getNombreCompleto() + " ya tiene una sesión de caja abierta."
-                            : "Ya tienes una sesión de caja abierta. Ciérrela antes de abrir una nueva.");
+            throw new ReglaNegocioExcepcion(mensajeCajaAbierta);
         });
 
         SesionCaja sesion = SesionCaja.builder()
@@ -64,7 +66,16 @@ public class CajaServicio {
                 .saldoInicialCop(solicitud.saldoInicialCop())
                 .build();
 
-        SesionCaja guardada = sesionCajaRepositorio.save(sesion);
+        SesionCaja guardada;
+        try {
+            guardada = sesionCajaRepositorio.saveAndFlush(sesion);
+        } catch (DataIntegrityViolationException ex) {
+            if (ex.getCause() instanceof ConstraintViolationException violacion
+                    && "uq_sesiones_caja_abierta_por".equals(violacion.getConstraintName())) {
+                throw new ReglaNegocioExcepcion(mensajeCajaAbierta);
+            }
+            throw ex;
+        }
 
         registrarMovimiento(guardada, TipoMovimientoCaja.APERTURA,
                 solicitud.saldoInicialCop(), "Saldo inicial de apertura", null);

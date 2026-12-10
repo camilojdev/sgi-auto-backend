@@ -5,6 +5,7 @@ import com.sgi.auto.compartido.ReglaNegocioExcepcion;
 import com.sgi.auto.usuarios.RolUsuario;
 import com.sgi.auto.usuarios.Usuario;
 import com.sgi.auto.usuarios.UsuarioRepositorio;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,11 +13,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 
@@ -76,7 +79,7 @@ class CajaServicioPrueba {
                 .thenReturn(Optional.of(dueno));
         when(sesionCajaRepositorio.buscarSesionAbiertaPorCajera(dueno.getId()))
                 .thenReturn(Optional.empty());
-        when(sesionCajaRepositorio.save(any())).thenReturn(sesionAbierta);
+        when(sesionCajaRepositorio.saveAndFlush(any())).thenReturn(sesionAbierta);
         when(movimientoCajaRepositorio.save(any())).thenReturn(new MovimientoCaja());
         when(movimientoCajaRepositorio.listarPorSesion(any())).thenReturn(List.of());
 
@@ -84,7 +87,7 @@ class CajaServicioPrueba {
                 new AperturaCajaDTO(new BigDecimal("200000"), null));
 
         assertThat(resultado).isNotNull();
-        verify(sesionCajaRepositorio).save(any(SesionCaja.class));
+        verify(sesionCajaRepositorio).saveAndFlush(any(SesionCaja.class));
         verify(movimientoCajaRepositorio).save(any(MovimientoCaja.class));
     }
 
@@ -99,6 +102,22 @@ class CajaServicioPrueba {
         assertThatThrownBy(() -> cajaServicio.abrirSesion(
                 new AperturaCajaDTO(new BigDecimal("200000"), null)))
                 .isInstanceOf(ReglaNegocioExcepcion.class);
+    }
+
+    @Test
+    @DisplayName("Si otra solicitud abre la caja primero, devuelve el mensaje de negocio")
+    void abrirSesion_conAperturaConcurrente_lanzaReglaNegocio() {
+        when(usuarioRepositorio.buscarPorNombreUsuario("admin"))
+                .thenReturn(Optional.of(dueno));
+        var violacion = new ConstraintViolationException("Sesión duplicada",
+                new SQLException("Sesión duplicada", "23505"), "uq_sesiones_caja_abierta_por");
+        when(sesionCajaRepositorio.saveAndFlush(any()))
+                .thenThrow(new DataIntegrityViolationException("Sesión duplicada", violacion));
+
+        assertThatThrownBy(() -> cajaServicio.abrirSesion(new AperturaCajaDTO(BigDecimal.ZERO, null)))
+                .isInstanceOf(ReglaNegocioExcepcion.class)
+                .hasMessageContaining("Ya tienes una sesión de caja abierta");
+        verifyNoInteractions(movimientoCajaRepositorio);
     }
 
     @Test
