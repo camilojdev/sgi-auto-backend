@@ -6,6 +6,8 @@ import com.sgi.auto.clientes.Cliente;
 import com.sgi.auto.clientes.ClienteRepositorio;
 import com.sgi.auto.clientes.CreditoRepositorio;
 import com.sgi.auto.clientes.Credito;
+import com.sgi.auto.clientes.PagoCredito;
+import com.sgi.auto.clientes.PagoCreditoRepositorio;
 import com.sgi.auto.compartido.ConflictoExcepcion;
 import com.sgi.auto.compartido.GeneradorCodigoSeguro;
 import com.sgi.auto.compartido.RecursoNoEncontradoExcepcion;
@@ -44,6 +46,7 @@ public class VentaServicio {
     private final ClienteRepositorio clienteRepositorio;
     private final CajaServicio cajaServicio;
     private final CreditoRepositorio creditoRepositorio;
+    private final PagoCreditoRepositorio pagoCreditoRepositorio;
     private final SesionCajaRepositorio sesionCajaRepositorio;
     private final MovimientoCajaRepositorio movimientoCajaRepositorio;
 
@@ -63,6 +66,17 @@ public class VentaServicio {
             return aDTO(ventaExistente.get());
         }
 
+        BigDecimal creditoMixto = solicitud.metodoPago() == MetodoPago.MIXTO
+                && solicitud.montoCreditoCop() != null
+                ? solicitud.montoCreditoCop() : BigDecimal.ZERO;
+        if (creditoMixto.signum() < 0) {
+            throw new ReglaNegocioExcepcion("El monto a crédito no puede ser negativo");
+        }
+        boolean requiereCliente = solicitud.metodoPago() == MetodoPago.CREDITO || creditoMixto.signum() > 0;
+        if (requiereCliente && solicitud.clienteId() == null) {
+            throw new ReglaNegocioExcepcion("Selecciona un cliente para registrar el monto a crédito");
+        }
+
         Venta venta = new Venta();
         venta.setClaveIdempotencia(solicitud.claveIdempotencia());
 
@@ -80,7 +94,10 @@ public class VentaServicio {
                         : BigDecimal.ZERO);
 
         if (solicitud.clienteId() != null) {
-            Cliente cliente = clienteRepositorio.findById(solicitud.clienteId())
+            var clienteEncontrado = requiereCliente
+                    ? clienteRepositorio.buscarParaVentaACredito(solicitud.clienteId())
+                    : clienteRepositorio.findById(solicitud.clienteId());
+            Cliente cliente = clienteEncontrado
                     .orElseThrow(() -> new RecursoNoEncontradoExcepcion(
                             "No se encontró el cliente con id: " + solicitud.clienteId()));
             venta.setCliente(cliente);
@@ -152,20 +169,24 @@ public class VentaServicio {
         if (total.compareTo(BigDecimal.ZERO) < 0) total = BigDecimal.ZERO;
         venta.setTotalCop(total);
 
-        BigDecimal montoEfectivo = solicitud.montoEfectivoCop() != null
+        BigDecimal montoEfectivo = solicitud.metodoPago() == MetodoPago.MIXTO && solicitud.montoEfectivoCop() != null
                 ? solicitud.montoEfectivoCop() : BigDecimal.ZERO;
-        BigDecimal montoTransferencia = solicitud.montoTransferenciaCop() != null
+        BigDecimal montoTransferencia = solicitud.metodoPago() == MetodoPago.MIXTO && solicitud.montoTransferenciaCop() != null
                 ? solicitud.montoTransferenciaCop() : BigDecimal.ZERO;
-        BigDecimal montoCredito = solicitud.montoCreditoCop() != null
-                ? solicitud.montoCreditoCop() : BigDecimal.ZERO;
+        BigDecimal montoCredito = solicitud.metodoPago() == MetodoPago.CREDITO ? total : creditoMixto;
 
         if (solicitud.metodoPago() == MetodoPago.EFECTIVO) {
             montoEfectivo = solicitud.montoPagadoCop() != null
                     ? solicitud.montoPagadoCop() : total;
         } else if (solicitud.metodoPago() == MetodoPago.TRANSFERENCIA) {
             montoTransferencia = total;
-        } else if (solicitud.metodoPago() == MetodoPago.CREDITO) {
-            montoCredito = total;
+        }
+        if (montoCredito.compareTo(total) > 0) {
+            throw new ReglaNegocioExcepcion("El monto a crédito no puede superar el total de la venta");
+        }
+        if (creditoMixto.signum() > 0
+                && montoEfectivo.add(montoTransferencia).add(montoCredito).compareTo(total) != 0) {
+            throw new ReglaNegocioExcepcion("El desglose del pago mixto con crédito debe coincidir con el total de la venta");
         }
 
         venta.setMontoPagadoCop(montoEfectivo);
@@ -196,32 +217,23 @@ public class VentaServicio {
         cajaServicio.registrarIngresoPorVenta(cajeraId, totalFinal, guardada.getId(),
                 montoEfectivo, montoTransferencia, montoCredito);
 
-        if (solicitud.metodoPago() == MetodoPago.CREDITO && venta.getCliente() != null) {
-            creditoRepositorio.buscarActivoPorCliente(venta.getCliente().getId())
-                    .ifPresentOrElse(
-                            credito -> {
-                                credito.setMontoTotalCop(
-                                        credito.getMontoTotalCop().add(totalFinal));
-                                creditoRepositorio.save(credito);
-                                // Actualizar saldo en cliente
-                                venta.getCliente().setCupoCreditoCop(credito.getMontoTotalCop());
-                                venta.getCliente().setSaldoCreditoCop(
-                                        credito.getMontoTotalCop().subtract(credito.getMontoPagadoCop()));
-                                clienteRepositorio.save(venta.getCliente());
-                            },
-                            () -> {
-                                Credito nuevoCredito = Credito.builder()
-                                        .cliente(venta.getCliente())
-                                        .montoTotalCop(totalFinal)
-                                        .estaActivo(true)
-                                        .build();
-                                venta.getCliente().setCreditoHabilitado(true);
-                                venta.getCliente().setCupoCreditoCop(totalFinal);
-                                venta.getCliente().setSaldoCreditoCop(totalFinal);
-                                clienteRepositorio.save(venta.getCliente());
-                                creditoRepositorio.save(nuevoCredito);
-                            }
-                    );
+        if (montoCredito.signum() > 0) {
+            Cliente cliente = venta.getCliente();
+            Credito credito = creditoRepositorio.buscarActivoPorCliente(cliente.getId())
+                    .orElseGet(() -> Credito.builder().cliente(cliente).montoTotalCop(BigDecimal.ZERO).build());
+            credito.setMontoTotalCop(credito.getMontoTotalCop().add(montoCredito));
+            cliente.setCreditoHabilitado(true);
+            cliente.setCupoCreditoCop(credito.getMontoTotalCop());
+            cliente.setSaldoCreditoCop(credito.getMontoTotalCop().subtract(credito.getMontoPagadoCop()));
+            Credito actualizado = creditoRepositorio.save(credito);
+            clienteRepositorio.save(cliente);
+
+            pagoCreditoRepositorio.save(PagoCredito.builder()
+                    .credito(actualizado)
+                    .montoCop(montoCredito.negate())
+                    .notas("DEUDA: Venta POS #" + guardada.getId())
+                    .registradoPor(usuarioActual)
+                    .build());
         }
 
         // numeroVenta lo rellena un trigger de PostgreSQL DESPUÉS del INSERT;

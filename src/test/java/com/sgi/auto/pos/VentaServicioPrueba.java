@@ -7,6 +7,9 @@ import com.sgi.auto.caja.SesionCajaRepositorio;
 import com.sgi.auto.caja.TipoMovimientoCaja;
 import com.sgi.auto.clientes.Cliente;
 import com.sgi.auto.clientes.ClienteRepositorio;
+import com.sgi.auto.clientes.Credito;
+import com.sgi.auto.clientes.CreditoRepositorio;
+import com.sgi.auto.clientes.PagoCreditoRepositorio;
 import com.sgi.auto.compartido.ReglaNegocioExcepcion;
 import com.sgi.auto.inventario.MovimientoStockRepositorio;
 import com.sgi.auto.inventario.Producto;
@@ -44,6 +47,8 @@ class VentaServicioPrueba {
     @Mock ProductoRepositorio productoRepositorio;
     @Mock MovimientoStockRepositorio movimientoStockRepositorio;
     @Mock ClienteRepositorio clienteRepositorio;
+    @Mock CreditoRepositorio creditoRepositorio;
+    @Mock PagoCreditoRepositorio pagoCreditoRepositorio;
     @Mock CajaServicio cajaServicio;
     @Mock SesionCajaRepositorio sesionCajaRepositorio;
     @Mock MovimientoCajaRepositorio movimientoCajaRepositorio;
@@ -113,6 +118,52 @@ class VentaServicioPrueba {
         assertThat(resultado.vueltoCop()).isEqualByComparingTo("20000");
         assertThat(productoPrueba.getStockActual()).isEqualTo(8);
         verify(movimientoStockRepositorio).save(any());
+    }
+
+    @Test
+    void crear_pagoMixto_sumaSoloElMontoFinanciadoAlCreditoActivo() {
+        Cliente cliente = new Cliente();
+        cliente.setId(2L);
+        Credito credito = Credito.builder().cliente(cliente)
+                .montoTotalCop(new BigDecimal("80000"))
+                .montoPagadoCop(new BigDecimal("20000"))
+                .build();
+        when(clienteRepositorio.buscarParaVentaACredito(2L)).thenReturn(Optional.of(cliente));
+        when(creditoRepositorio.buscarActivoPorCliente(2L)).thenReturn(Optional.of(credito));
+        when(creditoRepositorio.save(credito)).thenReturn(credito);
+        when(productoRepositorio.findById(1L)).thenReturn(Optional.of(productoPrueba));
+        when(ventaRepositorio.save(any(Venta.class))).thenAnswer(invocacion -> {
+            Venta guardada = invocacion.getArgument(0);
+            guardada.setId(5L);
+            return guardada;
+        });
+        VentaCrearDTO solicitud = new VentaCrearDTO(claveIdempotencia, 2L, null, MetodoPago.MIXTO,
+                solicitudVenta.items(), null, null, null, new BigDecimal("90000"), null,
+                new BigDecimal("40000"));
+
+        ventaServicio.crear(solicitud);
+
+        assertThat(credito.getMontoTotalCop()).isEqualByComparingTo("120000");
+        assertThat(credito.getMontoPagadoCop()).isEqualByComparingTo("20000");
+        assertThat(cliente.getSaldoCreditoCop()).isEqualByComparingTo("100000");
+        verify(creditoRepositorio).save(credito);
+        verify(pagoCreditoRepositorio).save(argThat(movimiento ->
+                movimiento.getCredito() == credito
+                        && movimiento.getMontoCop().compareTo(new BigDecimal("-40000")) == 0
+                        && movimiento.getNotas().equals("DEUDA: Venta POS #5")));
+    }
+
+    @Test
+    void crear_pagoMixtoConCreditoSinCliente_rechazaAntesDeModificarStock() {
+        VentaCrearDTO solicitud = new VentaCrearDTO(claveIdempotencia, null, "Cliente general",
+                MetodoPago.MIXTO, solicitudVenta.items(), null, null, null, new BigDecimal("90000"),
+                null, new BigDecimal("40000"));
+
+        assertThatThrownBy(() -> ventaServicio.crear(solicitud))
+                .isInstanceOf(ReglaNegocioExcepcion.class)
+                .hasMessageContaining("Selecciona un cliente");
+        verifyNoInteractions(productoRepositorio, cajaServicio, creditoRepositorio);
+        verify(ventaRepositorio, never()).save(any());
     }
 
     @Test
