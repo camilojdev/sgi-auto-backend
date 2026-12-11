@@ -1,5 +1,10 @@
 package com.sgi.auto.pos;
 
+import com.sgi.auto.caja.CajaServicio;
+import com.sgi.auto.caja.MovimientoCajaRepositorio;
+import com.sgi.auto.caja.SesionCaja;
+import com.sgi.auto.caja.SesionCajaRepositorio;
+import com.sgi.auto.caja.TipoMovimientoCaja;
 import com.sgi.auto.clientes.Cliente;
 import com.sgi.auto.clientes.ClienteRepositorio;
 import com.sgi.auto.compartido.ReglaNegocioExcepcion;
@@ -9,6 +14,9 @@ import com.sgi.auto.inventario.ProductoRepositorio;
 import com.sgi.auto.pos.dto.AnulacionDTO;
 import com.sgi.auto.pos.dto.VentaCrearDTO;
 import com.sgi.auto.pos.dto.VentaRespuestaDTO;
+import com.sgi.auto.usuarios.RolUsuario;
+import com.sgi.auto.usuarios.Usuario;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -16,6 +24,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -34,6 +44,9 @@ class VentaServicioPrueba {
     @Mock ProductoRepositorio productoRepositorio;
     @Mock MovimientoStockRepositorio movimientoStockRepositorio;
     @Mock ClienteRepositorio clienteRepositorio;
+    @Mock CajaServicio cajaServicio;
+    @Mock SesionCajaRepositorio sesionCajaRepositorio;
+    @Mock MovimientoCajaRepositorio movimientoCajaRepositorio;
 
     @InjectMocks VentaServicio ventaServicio;
 
@@ -146,7 +159,7 @@ class VentaServicioPrueba {
     }
 
     @Test
-    @DisplayName("Anular venta revierte el stock")
+    @DisplayName("La cajera con permiso puede anular su venta de la caja abierta")
     void anular_ventaCompletada_revierteStock() {
         ItemVenta item = new ItemVenta();
         item.setProducto(productoPrueba);
@@ -158,6 +171,8 @@ class VentaServicioPrueba {
 
         Venta venta = new Venta();
         venta.setId(1L);
+        Usuario cajera = autenticarCajera(true);
+        venta.setVendedor(cajera);
         venta.setEstado(EstadoVenta.COMPLETADA);
         venta.setMetodoPago(MetodoPago.EFECTIVO);
         venta.setTotalCop(new BigDecimal("130000"));
@@ -167,7 +182,15 @@ class VentaServicioPrueba {
         venta.setVueltoCop(BigDecimal.ZERO);
         venta.setItems(List.of(item));
 
-        when(ventaRepositorio.findById(1L)).thenReturn(Optional.of(venta));
+        SesionCaja caja = SesionCaja.builder().cajera(cajera)
+                .totalVentasCop(new BigDecimal("130000"))
+                .totalEfectivoCop(new BigDecimal("130000"))
+                .build();
+        caja.setId(5L);
+        when(sesionCajaRepositorio.buscarSesionAbiertaPorCajera(cajera.getId())).thenReturn(Optional.of(caja));
+        when(movimientoCajaRepositorio.existsBySesionIdAndVentaIdAndTipo(5L, 1L, TipoMovimientoCaja.VENTA))
+                .thenReturn(true);
+        when(ventaRepositorio.buscarParaAnular(1L)).thenReturn(Optional.of(venta));
         when(productoRepositorio.save(any())).thenReturn(productoPrueba);
         when(movimientoStockRepositorio.save(any())).thenReturn(new com.sgi.auto.inventario.MovimientoStock());
         when(ventaRepositorio.save(any())).thenReturn(venta);
@@ -176,7 +199,9 @@ class VentaServicioPrueba {
 
         assertThat(productoPrueba.getStockActual()).isEqualTo(12); // 10 + 2 devueltos
         assertThat(venta.getEstado()).isEqualTo(EstadoVenta.ANULADA);
+        assertThat(caja.getTotalEfectivoCop()).isEqualByComparingTo(BigDecimal.ZERO);
         verify(movimientoStockRepositorio).save(any());
+        verify(movimientoCajaRepositorio).save(any());
     }
 
     @Test
@@ -186,11 +211,41 @@ class VentaServicioPrueba {
         venta.setId(1L);
         venta.setEstado(EstadoVenta.ANULADA);
 
-        when(ventaRepositorio.findById(1L)).thenReturn(Optional.of(venta));
+        when(ventaRepositorio.buscarParaAnular(1L)).thenReturn(Optional.of(venta));
 
         assertThatThrownBy(() ->
                 ventaServicio.anular(1L, new AnulacionDTO("Intentar anular de nuevo")))
                 .isInstanceOf(ReglaNegocioExcepcion.class)
                 .hasMessageContaining("ya está anulada");
+    }
+
+    @Test
+    void anular_ventaAjena_noModificaStockNiCaja() {
+        autenticarCajera(true);
+        Venta venta = new Venta();
+        venta.setEstado(EstadoVenta.COMPLETADA);
+        Usuario vendedor = Usuario.builder().rol(RolUsuario.CAJERA).build();
+        vendedor.setId(10L);
+        venta.setVendedor(vendedor);
+        when(ventaRepositorio.buscarParaAnular(1L)).thenReturn(Optional.of(venta));
+
+        assertThatThrownBy(() -> ventaServicio.anular(1L, new AnulacionDTO("Venta ajena")))
+                .isInstanceOf(ReglaNegocioExcepcion.class)
+                .hasMessageContaining("No tienes permiso");
+        verifyNoInteractions(movimientoStockRepositorio, movimientoCajaRepositorio);
+    }
+
+    private Usuario autenticarCajera(boolean puedeAnularVenta) {
+        Usuario cajera = Usuario.builder().rol(RolUsuario.CAJERA)
+                .puedeAnularVenta(puedeAnularVenta).build();
+        cajera.setId(9L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(cajera, null));
+        return cajera;
+    }
+
+    @AfterEach
+    void limpiarAutenticacion() {
+        SecurityContextHolder.clearContext();
     }
 }

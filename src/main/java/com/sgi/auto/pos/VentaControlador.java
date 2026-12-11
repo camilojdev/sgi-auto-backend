@@ -50,7 +50,6 @@ public class VentaControlador {
     }
 
     @PostMapping("/{id}/anular")
-    @PreAuthorize("hasRole('DUENO')")
     public ResponseEntity<ApiRespuesta<VentaRespuestaDTO>> anular(
             @PathVariable Long id,
             @Valid @RequestBody AnulacionDTO solicitud) {
