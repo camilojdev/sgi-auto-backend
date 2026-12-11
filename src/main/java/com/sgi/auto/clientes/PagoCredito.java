@@ -16,6 +16,8 @@ import java.time.OffsetDateTime;
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
 public class PagoCredito {
 
+    public static final String REVERSO_VENTA = "REVERSO_VENTA";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

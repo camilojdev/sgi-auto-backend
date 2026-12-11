@@ -34,6 +34,7 @@ class CajaServicioPrueba {
     @Mock SesionCajaRepositorio sesionCajaRepositorio;
     @Mock MovimientoCajaRepositorio movimientoCajaRepositorio;
     @Mock UsuarioRepositorio usuarioRepositorio;
+    @Mock org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @InjectMocks CajaServicio cajaServicio;
 
@@ -123,7 +124,7 @@ class CajaServicioPrueba {
     @Test
     @DisplayName("Cerrar sesión calcula diferencia correctamente")
     void cerrarSesion_conSesionAbierta_calculaDiferenciaCorrectamente() {
-        when(sesionCajaRepositorio.findById(1L))
+        when(sesionCajaRepositorio.buscarParaActualizar(1L))
                 .thenReturn(Optional.of(sesionAbierta));
         when(sesionCajaRepositorio.save(any())).thenReturn(sesionAbierta);
         when(movimientoCajaRepositorio.listarPorSesion(any())).thenReturn(List.of());
@@ -141,14 +142,14 @@ class CajaServicioPrueba {
     }
 
     @Test
-    @DisplayName("Cerrar sesión sin sesión abierta lanza ReglaNegocioExcepcion")
+    @DisplayName("Cerrar una sesión inexistente lanza RecursoNoEncontradoExcepcion")
     void cerrarSesion_sinSesionAbierta_lanzaReglaNegocio() {
-        when(sesionCajaRepositorio.findById(99L))
+        when(sesionCajaRepositorio.buscarParaActualizar(99L))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> cajaServicio.cerrarSesion(
                 new CierreCajaDTO(99L, new BigDecimal("500000"), null)))
-                .isInstanceOf(ReglaNegocioExcepcion.class);
+                .isInstanceOf(com.sgi.auto.compartido.RecursoNoEncontradoExcepcion.class);
     }
 
     @Test

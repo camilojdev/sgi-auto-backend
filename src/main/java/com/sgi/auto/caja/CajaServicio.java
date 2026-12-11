@@ -90,7 +90,7 @@ public class CajaServicio {
     @Transactional
     public SesionCajaRespuestaDTO cerrarSesion(CierreCajaDTO solicitud) {
 
-        SesionCaja sesion = sesionCajaRepositorio.findById(solicitud.sesionId())
+        SesionCaja sesion = sesionCajaRepositorio.buscarParaActualizar(solicitud.sesionId())
                 .orElseThrow(() -> new RecursoNoEncontradoExcepcion(
                         "No se encontró la sesión de caja con id: " + solicitud.sesionId()));
 
@@ -229,7 +229,7 @@ public class CajaServicio {
     @Transactional
     public void registrarIngresoPorVenta(Long cajeraId, BigDecimal monto, Long ventaId,
                                          BigDecimal montoEfectivo, BigDecimal montoTransferencia, BigDecimal montoCredito) {
-        sesionCajaRepositorio.buscarSesionAbiertaPorCajera(cajeraId).ifPresent(sesion -> {
+        sesionCajaRepositorio.buscarAbiertaParaActualizar(cajeraId).ifPresent(sesion -> {
             registrarMovimiento(sesion, TipoMovimientoCaja.VENTA,
                     monto, "Venta POS #" + ventaId, ventaId);
             sesion.setTotalVentasCop(sesion.getTotalVentasCop().add(monto));

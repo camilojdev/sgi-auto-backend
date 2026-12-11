@@ -2,6 +2,7 @@ package com.sgi.auto.pos;
 
 import com.sgi.auto.caja.CajaServicio;
 import com.sgi.auto.caja.MovimientoCajaRepositorio;
+import com.sgi.auto.caja.MovimientoCaja;
 import com.sgi.auto.caja.SesionCaja;
 import com.sgi.auto.caja.SesionCajaRepositorio;
 import com.sgi.auto.caja.TipoMovimientoCaja;
@@ -10,6 +11,7 @@ import com.sgi.auto.clientes.ClienteRepositorio;
 import com.sgi.auto.clientes.Credito;
 import com.sgi.auto.clientes.CreditoRepositorio;
 import com.sgi.auto.clientes.PagoCreditoRepositorio;
+import com.sgi.auto.clientes.PagoCredito;
 import com.sgi.auto.compartido.ReglaNegocioExcepcion;
 import com.sgi.auto.inventario.MovimientoStockRepositorio;
 import com.sgi.auto.inventario.Producto;
@@ -253,6 +255,86 @@ class VentaServicioPrueba {
         assertThat(caja.getTotalEfectivoCop()).isEqualByComparingTo(BigDecimal.ZERO);
         verify(movimientoStockRepositorio).save(any());
         verify(movimientoCajaRepositorio).save(any());
+    }
+
+    @Test
+    void anular_ventaMixtaSinAbonos_revierteSoloElCargoYLaCajaDeOrigen() {
+        Usuario dueno = Usuario.builder().rol(RolUsuario.DUENO).build();
+        dueno.setId(99L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(dueno, null));
+        Cliente cliente = new Cliente();
+        cliente.setId(2L);
+        Credito credito = Credito.builder().cliente(cliente).montoTotalCop(new BigDecimal("60000")).build();
+        credito.setId(7L);
+        Venta venta = new Venta();
+        venta.setId(1L);
+        venta.setCliente(cliente);
+        venta.setEstado(EstadoVenta.COMPLETADA);
+        venta.setMetodoPago(MetodoPago.MIXTO);
+        venta.setMontoCreditoCop(new BigDecimal("40000"));
+        venta.setMontoPagadoCop(new BigDecimal("60000"));
+        venta.setTotalCop(new BigDecimal("100000"));
+        venta.setItems(List.of(ItemVenta.builder().producto(productoPrueba).cantidad(1).build()));
+        SesionCaja origen = SesionCaja.builder()
+                .totalEfectivoCop(new BigDecimal("60000"))
+                .totalCreditoCop(new BigDecimal("40000"))
+                .totalVentasCop(new BigDecimal("100000"))
+                .build();
+        origen.setId(5L);
+        when(ventaRepositorio.buscarParaAnular(1L)).thenReturn(Optional.of(venta));
+        when(clienteRepositorio.buscarParaVentaACredito(2L)).thenReturn(Optional.of(cliente));
+        when(creditoRepositorio.buscarActivoPorCliente(2L)).thenReturn(Optional.of(credito));
+        when(pagoCreditoRepositorio.existsByCreditoIdAndNotasAndMontoCop(7L,
+                "DEUDA: Venta POS #1", new BigDecimal("-40000"))).thenReturn(true);
+        when(movimientoCajaRepositorio.findByVentaIdAndTipo(1L, TipoMovimientoCaja.VENTA))
+                .thenReturn(Optional.of(MovimientoCaja.builder().sesion(origen).build()));
+        when(sesionCajaRepositorio.buscarParaActualizar(5L)).thenReturn(Optional.of(origen));
+        when(ventaRepositorio.save(venta)).thenReturn(venta);
+
+        ventaServicio.anular(1L, new AnulacionDTO("Venta de prueba"));
+
+        assertThat(productoPrueba.getStockActual()).isEqualTo(11);
+        assertThat(cliente.getSaldoCreditoCop()).isEqualByComparingTo("20000");
+        assertThat(credito.getMontoPagadoCop()).isEqualByComparingTo("0");
+        assertThat(origen.getTotalVentasCop()).isEqualByComparingTo("0");
+        assertThat(origen.getTotalEfectivoCop()).isEqualByComparingTo("0");
+        assertThat(origen.getTotalCreditoCop()).isEqualByComparingTo("0");
+        verify(movimientoCajaRepositorio).save(argThat(m -> m.getSesion() == origen
+                && m.getMontoCop().compareTo(new BigDecimal("60000")) == 0));
+        verify(pagoCreditoRepositorio).save(argThat(m -> PagoCredito.REVERSO_VENTA.equals(m.getMetodoPago())
+                && m.getMontoCop().compareTo(new BigDecimal("40000")) == 0));
+        assertThatThrownBy(() -> ventaServicio.anular(1L, new AnulacionDTO("Reintento")))
+                .isInstanceOf(ReglaNegocioExcepcion.class).hasMessageContaining("ya está anulada");
+    }
+
+    @Test
+    void anular_ventaConAbonos_noModificaStockNiCaja() {
+        Usuario dueno = Usuario.builder().rol(RolUsuario.DUENO).build();
+        dueno.setId(99L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(dueno, null));
+        Cliente cliente = new Cliente();
+        cliente.setId(2L);
+        Credito credito = Credito.builder().cliente(cliente)
+                .montoTotalCop(new BigDecimal("40000")).montoPagadoCop(new BigDecimal("10000")).build();
+        credito.setId(7L);
+        Venta venta = new Venta();
+        venta.setId(1L);
+        venta.setCliente(cliente);
+        venta.setEstado(EstadoVenta.COMPLETADA);
+        venta.setMetodoPago(MetodoPago.CREDITO);
+        venta.setMontoCreditoCop(new BigDecimal("40000"));
+        when(ventaRepositorio.buscarParaAnular(1L)).thenReturn(Optional.of(venta));
+        when(clienteRepositorio.buscarParaVentaACredito(2L)).thenReturn(Optional.of(cliente));
+        when(creditoRepositorio.buscarActivoPorCliente(2L)).thenReturn(Optional.of(credito));
+        when(pagoCreditoRepositorio.existsByCreditoIdAndNotasAndMontoCop(7L,
+                "DEUDA: Venta POS #1", new BigDecimal("-40000"))).thenReturn(true);
+
+        assertThatThrownBy(() -> ventaServicio.anular(1L, new AnulacionDTO("Venta de prueba")))
+                .isInstanceOf(ReglaNegocioExcepcion.class).hasMessageContaining("ya tiene abonos");
+        verifyNoInteractions(productoRepositorio, movimientoStockRepositorio, sesionCajaRepositorio, movimientoCajaRepositorio);
+        verify(pagoCreditoRepositorio, never()).save(any());
     }
 
     @Test
