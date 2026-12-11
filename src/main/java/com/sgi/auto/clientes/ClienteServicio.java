@@ -58,7 +58,6 @@ public class ClienteServicio {
                         "No se encontró cliente con identificación: " + numero));
     }
 
-    // Búsqueda full-text con índice GIN
     @Transactional(readOnly = true)
     public List<ClienteRespuestaDTO> buscar(String termino) {
         if (termino == null || termino.trim().length() < 2) {
