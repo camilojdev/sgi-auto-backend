@@ -1,5 +1,6 @@
 package com.sgi.auto.reportes;
 
+import com.sgi.auto.caja.CajaServicio;
 import com.sgi.auto.caja.SesionCaja;
 import com.sgi.auto.caja.SesionCajaRepositorio;
 import com.sgi.auto.clientes.Credito;
@@ -40,6 +41,7 @@ class DashboardServicioPrueba {
     @Mock OrdenDeTrabajoRepositorio otRepositorio;
     @Mock CreditoRepositorio creditoRepositorio;
     @Mock SesionCajaRepositorio sesionCajaRepositorio;
+    @Mock CajaServicio cajaServicio;
     @Mock UsuarioRepositorio usuarioRepositorio;
 
     @InjectMocks DashboardServicio dashboardServicio;
@@ -174,12 +176,13 @@ class DashboardServicioPrueba {
         when(creditoRepositorio.findAll()).thenReturn(List.of());
         when(sesionCajaRepositorio.listarSesionesAbiertas())
                 .thenReturn(List.of(sesion));
+        when(cajaServicio.calcularEfectivoEsperado(sesion)).thenReturn(new BigDecimal("450000"));
 
         DashboardDTO resultado = dashboardServicio.obtenerDashboard();
 
         assertThat(resultado.caja().cajaAbierta()).isTrue();
         assertThat(resultado.caja().saldoEsperadoCop())
-                .isEqualByComparingTo("650000");
+                .isEqualByComparingTo("450000");
     }
 
     @Test

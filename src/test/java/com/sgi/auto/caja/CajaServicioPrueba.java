@@ -83,6 +83,7 @@ class CajaServicioPrueba {
         when(sesionCajaRepositorio.saveAndFlush(any())).thenReturn(sesionAbierta);
         when(movimientoCajaRepositorio.save(any())).thenReturn(new MovimientoCaja());
         when(movimientoCajaRepositorio.listarPorSesion(any())).thenReturn(List.of());
+        when(movimientoCajaRepositorio.sumarVueltoNetoEnEfectivo(1L)).thenReturn(BigDecimal.ZERO);
 
         SesionCajaRespuestaDTO resultado = cajaServicio.abrirSesion(
                 new AperturaCajaDTO(new BigDecimal("200000"), null));
@@ -122,23 +123,33 @@ class CajaServicioPrueba {
     }
 
     @Test
-    @DisplayName("Cerrar sesión calcula diferencia correctamente")
+    @DisplayName("El cierre cuenta efectivo neto sin duplicar los abonos ni sumar transferencias o crédito")
     void cerrarSesion_conSesionAbierta_calculaDiferenciaCorrectamente() {
+        sesionAbierta.setSaldoInicialCop(new BigDecimal("50000"));
+        sesionAbierta.setTotalVentasCop(new BigDecimal("100000"));
+        sesionAbierta.setTotalEfectivoCop(new BigDecimal("75000"));
+        sesionAbierta.setTotalTransferenciaCop(new BigDecimal("30000"));
+        sesionAbierta.setTotalCreditoCop(new BigDecimal("20000"));
+        sesionAbierta.setTotalAbonosCreditoCop(new BigDecimal("20000"));
+        sesionAbierta.setTotalGastosCop(new BigDecimal("5000"));
+        when(usuarioRepositorio.buscarPorNombreUsuario("admin")).thenReturn(Optional.of(dueno));
         when(sesionCajaRepositorio.buscarParaActualizar(1L))
                 .thenReturn(Optional.of(sesionAbierta));
+        when(movimientoCajaRepositorio.sumarVueltoNetoEnEfectivo(1L)).thenReturn(new BigDecimal("5000"));
         when(sesionCajaRepositorio.save(any())).thenReturn(sesionAbierta);
         when(movimientoCajaRepositorio.listarPorSesion(any())).thenReturn(List.of());
 
         CierreCajaDTO cierre = new CierreCajaDTO(
-                1L, new BigDecimal("640000"), "Cierre del día");
+                1L, new BigDecimal("115000"), "Cierre del día");
 
-        cajaServicio.cerrarSesion(cierre);
+        SesionCajaRespuestaDTO resultado = cajaServicio.cerrarSesion(cierre);
 
         assertThat(sesionAbierta.isEstaAbierta()).isFalse();
         assertThat(sesionAbierta.getSaldoFinalCop())
-                .isEqualByComparingTo("640000");
+                .isEqualByComparingTo("115000");
         assertThat(sesionAbierta.getDiferenciaCop())
-                .isEqualByComparingTo("-10000");
+                .isEqualByComparingTo("0");
+        assertThat(resultado.saldoEsperadoCop()).isEqualByComparingTo("115000");
     }
 
     @Test
@@ -157,7 +168,7 @@ class CajaServicioPrueba {
     void registrarGasto_conSesionAbierta_actualizaTotalGastos() {
         when(usuarioRepositorio.buscarPorNombreUsuario("admin"))
                 .thenReturn(Optional.of(dueno));
-        when(sesionCajaRepositorio.buscarSesionAbiertaPorCajera(dueno.getId()))
+        when(sesionCajaRepositorio.buscarAbiertaParaActualizar(dueno.getId()))
                 .thenReturn(Optional.of(sesionAbierta));
         when(movimientoCajaRepositorio.save(any())).thenReturn(new MovimientoCaja());
         when(sesionCajaRepositorio.save(any())).thenReturn(sesionAbierta);
