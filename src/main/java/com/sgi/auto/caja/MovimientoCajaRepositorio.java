@@ -8,6 +8,8 @@ import java.util.List;
 
 public interface MovimientoCajaRepositorio extends JpaRepository<MovimientoCaja, Long> {
 
+    boolean existsBySesionIdAndVentaIdAndTipo(Long sesionId, Long ventaId, TipoMovimientoCaja tipo);
+
     @Query("SELECT m FROM MovimientoCaja m WHERE m.sesion.id = :sesionId ORDER BY m.creadoEn ASC")
     List<MovimientoCaja> listarPorSesion(@Param("sesionId") Long sesionId);
 }
