@@ -1,5 +1,6 @@
 package com.sgi.auto.reportes;
 
+import com.sgi.auto.caja.CajaServicio;
 import com.sgi.auto.caja.SesionCaja;
 import com.sgi.auto.caja.SesionCajaRepositorio;
 import com.sgi.auto.clientes.CreditoRepositorio;
@@ -33,6 +34,7 @@ public class DashboardServicio {
     private final OrdenDeTrabajoRepositorio otRepositorio;
     private final CreditoRepositorio creditoRepositorio;
     private final SesionCajaRepositorio sesionCajaRepositorio;
+    private final CajaServicio cajaServicio;
     private final UsuarioRepositorio usuarioRepositorio;
     private static final ZoneOffset ZONA_CO = ZoneOffset.of("-05:00");
 
@@ -237,18 +239,13 @@ public class DashboardServicio {
                 .map(SesionCaja::getTotalGastosCop)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal totalAbonos = sesionesAbiertas.stream()
-                .map(SesionCaja::getTotalAbonosCreditoCop)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
         BigDecimal saldoInicial = sesionesAbiertas.stream()
                 .map(SesionCaja::getSaldoInicialCop)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal saldoEsperado = saldoInicial
-                .add(totalVentas)
-                .add(totalAbonos)
-                .subtract(totalGastos);
+        BigDecimal saldoEsperado = sesionesAbiertas.stream()
+                .map(cajaServicio::calcularEfectivoEsperado)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         return new DashboardDTO.ResumenCajaDTO(
                 true,

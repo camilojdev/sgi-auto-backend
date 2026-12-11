@@ -108,10 +108,7 @@ public class CajaServicio {
                             + " ya está cerrada.");
         }
 
-        BigDecimal saldoEsperado = sesion.getSaldoInicialCop()
-                .add(sesion.getTotalVentasCop())
-                .add(sesion.getTotalAbonosCreditoCop())
-                .subtract(sesion.getTotalGastosCop());
+        BigDecimal saldoEsperado = calcularEfectivoEsperado(sesion);
 
         BigDecimal diferencia = solicitud.saldoFinalContadoCop()
                 .subtract(saldoEsperado);
@@ -191,7 +188,7 @@ public class CajaServicio {
     public void registrarGasto(GastoDTO solicitud) {
         Usuario cajera = obtenerUsuarioActual();
 
-        SesionCaja sesion = sesionCajaRepositorio.buscarSesionAbiertaPorCajera(cajera.getId())
+        SesionCaja sesion = sesionCajaRepositorio.buscarAbiertaParaActualizar(cajera.getId())
                 .orElseThrow(() -> new ReglaNegocioExcepcion(
                         "No tienes ninguna sesión de caja abierta"));
 
@@ -211,7 +208,7 @@ public class CajaServicio {
     public void registrarEgresoDueno(GastoDTO solicitud) {
         Usuario dueno = obtenerUsuarioActual();
 
-        SesionCaja sesion = sesionCajaRepositorio.buscarSesionAbiertaPorCajera(dueno.getId())
+        SesionCaja sesion = sesionCajaRepositorio.buscarAbiertaParaActualizar(dueno.getId())
                 .orElseThrow(() -> new ReglaNegocioExcepcion(
                         "No tienes ninguna sesión de caja abierta"));
 
@@ -272,14 +269,22 @@ public class CajaServicio {
                         "No se encontró la sesión de caja con id: " + id));
     }
 
+    @Transactional(readOnly = true)
+    public BigDecimal calcularEfectivoEsperado(SesionCaja sesion) {
+        if (!sesion.isEstaAbierta() && sesion.getSaldoFinalCop() != null && sesion.getDiferenciaCop() != null) {
+            return sesion.getSaldoFinalCop().subtract(sesion.getDiferenciaCop());
+        }
+
+        // El total de efectivo ya incluye los abonos recibidos en efectivo.
+        return sesion.getSaldoInicialCop()
+                .add(sesion.getTotalEfectivoCop())
+                .subtract(movimientoCajaRepositorio.sumarVueltoNetoEnEfectivo(sesion.getId()))
+                .subtract(sesion.getTotalGastosCop());
+    }
+
     private SesionCajaRespuestaDTO aDTO(SesionCaja sesion) {
         List<MovimientoCaja> movimientos =
                 movimientoCajaRepositorio.listarPorSesion(sesion.getId());
-
-        BigDecimal saldoEsperado = sesion.getSaldoInicialCop()
-                .add(sesion.getTotalVentasCop())
-                .add(sesion.getTotalAbonosCreditoCop())
-                .subtract(sesion.getTotalGastosCop());
 
         List<SesionCajaRespuestaDTO.MovimientoRespuestaDTO> movimientosDTO =
                 movimientos.stream()
@@ -303,7 +308,7 @@ public class CajaServicio {
                 sesion.getTotalGastosCop(),
                 sesion.getTotalAbonosCreditoCop(),
                 sesion.getDiferenciaCop(),
-                saldoEsperado,
+                calcularEfectivoEsperado(sesion),
                 sesion.isEstaAbierta(),
                 sesion.getAbiertaEn(),
                 sesion.getCerradaEn(),
