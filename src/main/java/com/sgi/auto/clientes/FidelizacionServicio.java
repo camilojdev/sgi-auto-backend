@@ -159,6 +159,11 @@ public class FidelizacionServicio {
 
     @Transactional
     public CreditoRespuestaDTO registrarPago(Long clienteId, PagoCreditoDTO solicitud) {
+        if (PagoCredito.REVERSO_VENTA.equals(solicitud.metodoPago())) {
+            throw new ReglaNegocioExcepcion("El método de pago indicado no es válido para un abono");
+        }
+        clienteRepositorio.buscarParaVentaACredito(clienteId)
+                .orElseThrow(() -> new RecursoNoEncontradoExcepcion("No se encontró el cliente con id: " + clienteId));
         Credito credito = creditoRepositorio.buscarActivoPorCliente(clienteId)
                 .orElseThrow(() -> new RecursoNoEncontradoExcepcion(
                         "El cliente no tiene un crédito activo"));
@@ -201,7 +206,7 @@ public class FidelizacionServicio {
                 .orElse(null);
 
         if (usuario != null) {
-            sesionCajaRepositorio.buscarSesionAbiertaPorCajera(usuario.getId())
+            sesionCajaRepositorio.buscarAbiertaParaActualizar(usuario.getId())
                     .ifPresent(sesion -> {
                         movimientoCajaRepositorio.save(MovimientoCaja.builder()
                                 .sesion(sesion)
@@ -243,7 +248,8 @@ public class FidelizacionServicio {
 
     @Transactional
     public CreditoRespuestaDTO agregarDeudaManual(Long clienteId, HabilitarCreditoDTO solicitud) {
-        Cliente cliente = buscarClienteOLanzar(clienteId);
+        Cliente cliente = clienteRepositorio.buscarParaVentaACredito(clienteId)
+                .orElseThrow(() -> new RecursoNoEncontradoExcepcion("No se encontró el cliente con id: " + clienteId));
 
         Credito credito = creditoRepositorio.buscarActivoPorCliente(clienteId)
                 .orElseGet(() -> {
@@ -278,7 +284,7 @@ public class FidelizacionServicio {
                 .orElse(null);
 
         if (usuario != null) {
-            sesionCajaRepositorio.buscarSesionAbiertaPorCajera(usuario.getId())
+            sesionCajaRepositorio.buscarAbiertaParaActualizar(usuario.getId())
                     .ifPresent(sesion -> {
                         movimientoCajaRepositorio.save(MovimientoCaja.builder()
                                 .sesion(sesion)
@@ -316,7 +322,8 @@ public class FidelizacionServicio {
 
         credito.getPagos().forEach(p ->
                 movimientos.add(new CreditoRespuestaDTO.MovimientoCreditoDTO(
-                        p.getMontoCop().compareTo(BigDecimal.ZERO) < 0 ? "DEUDA" : "ABONO",
+                        PagoCredito.REVERSO_VENTA.equals(p.getMetodoPago()) ? PagoCredito.REVERSO_VENTA
+                                : p.getMontoCop().signum() < 0 ? "DEUDA" : "ABONO",
                         p.getMontoCop(),
                         p.getNotas(),
                         p.getCreadoEn()

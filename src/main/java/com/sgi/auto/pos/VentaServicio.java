@@ -34,6 +34,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -231,7 +232,7 @@ public class VentaServicio {
             pagoCreditoRepositorio.save(PagoCredito.builder()
                     .credito(actualizado)
                     .montoCop(montoCredito.negate())
-                    .notas("DEUDA: Venta POS #" + guardada.getId())
+                    .notas(notaCargoVenta(guardada.getId()))
                     .registradoPor(usuarioActual)
                     .build());
         }
@@ -257,7 +258,10 @@ public class VentaServicio {
         if (!tienePermisoParaAnular(venta, usuario)) {
             throw new ReglaNegocioExcepcion("No tienes permiso para anular esta venta");
         }
-        var cajaAbierta = sesionCajaRepositorio.buscarSesionAbiertaPorCajera(usuario.getId());
+        boolean tieneCredito = tieneFinanciacion(venta);
+        Credito credito = tieneCredito ? validarCreditoParaAnular(venta) : null;
+        var cajaAbierta = tieneCredito ? Optional.<SesionCaja>empty()
+                : sesionCajaRepositorio.buscarSesionAbiertaPorCajera(usuario.getId());
         if (usuario.getRol() == RolUsuario.CAJERA && cajaAbierta
                 .filter(caja -> esCajaDeLaVenta(venta, caja)).isEmpty()) {
             throw new ReglaNegocioExcepcion("Solo puedes anular ventas registradas en tu caja abierta");
@@ -288,7 +292,18 @@ public class VentaServicio {
             clienteRepositorio.save(cliente);
         }
 
-        // Registrar egreso en caja por devolución
+        if (credito != null) {
+            SesionCaja cajaOrigen = buscarCajaOrigenParaAnular(ventaId);
+            if (cajaOrigen.getTotalVentasCop().compareTo(venta.getTotalCop()) < 0
+                    || cajaOrigen.getTotalEfectivoCop().compareTo(venta.getMontoPagadoCop()) < 0
+                    || cajaOrigen.getTotalTransferenciaCop().compareTo(venta.getMontoTransferenciaCop()) < 0
+                    || cajaOrigen.getTotalCreditoCop().compareTo(venta.getMontoCreditoCop()) < 0) {
+                throw new ReglaNegocioExcepcion("Los totales de la caja de origen no permiten revertir esta venta");
+            }
+            cajaAbierta = Optional.of(cajaOrigen);
+            revertirCargoDeCredito(credito, venta, usuario);
+        }
+
         cajaAbierta.ifPresent(sesion -> {
             sesion.setTotalVentasCop(
                     sesion.getTotalVentasCop().subtract(venta.getTotalCop())
@@ -306,7 +321,8 @@ public class VentaServicio {
             movimientoCajaRepositorio.save(MovimientoCaja.builder()
                     .sesion(sesion)
                     .tipo(TipoMovimientoCaja.EGRESO_DUENO)
-                    .montoCop(venta.getTotalCop())
+                    .montoCop(tieneCredito ? venta.getMontoPagadoCop().add(venta.getMontoTransferenciaCop())
+                            : venta.getTotalCop())
                     .descripcion("Anulación venta #" + ventaId + " - " + solicitud.razon())
                     .ventaId(ventaId)
                     .registradoPor(usuario)
@@ -322,6 +338,61 @@ public class VentaServicio {
         Venta anulada = ventaRepositorio.save(venta);
         log.info("Venta anulada: id={}, razón={}", ventaId, solicitud.razon());
         return aDTO(anulada);
+    }
+
+    private Credito validarCreditoParaAnular(Venta venta) {
+        if (venta.getCliente() == null || venta.getMontoCreditoCop().signum() <= 0) {
+            throw new ReglaNegocioExcepcion("No se encontró el cargo en cartera de esta venta");
+        }
+
+        Long clienteId = venta.getCliente().getId();
+        clienteRepositorio.buscarParaVentaACredito(clienteId)
+                .orElseThrow(() -> new ReglaNegocioExcepcion("No se encontró el cliente de esta venta"));
+        Credito credito = creditoRepositorio.buscarActivoPorCliente(clienteId)
+                .orElseThrow(() -> new ReglaNegocioExcepcion("La venta no tiene un cargo en una cartera activa"));
+        BigDecimal financiado = venta.getMontoCreditoCop();
+        if (!pagoCreditoRepositorio.existsByCreditoIdAndNotasAndMontoCop(
+                credito.getId(), notaCargoVenta(venta.getId()), financiado.negate())) {
+            throw new ReglaNegocioExcepcion("No se encontró el cargo en cartera de esta venta");
+        }
+        if (credito.getMontoPagadoCop().signum() > 0) {
+            throw new ReglaNegocioExcepcion("No se puede anular: el crédito del cliente ya tiene abonos");
+        }
+        if (credito.getMontoTotalCop().compareTo(financiado) < 0) {
+            throw new ReglaNegocioExcepcion("El saldo de cartera es menor que el cargo asociado a la venta");
+        }
+        return credito;
+    }
+
+    private SesionCaja buscarCajaOrigenParaAnular(Long ventaId) {
+        Long sesionId = movimientoCajaRepositorio.findByVentaIdAndTipo(ventaId, TipoMovimientoCaja.VENTA)
+                .map(movimiento -> movimiento.getSesion().getId())
+                .orElseThrow(() -> new ReglaNegocioExcepcion("No se encontró la caja de origen de la venta"));
+        return sesionCajaRepositorio.buscarParaActualizar(sesionId)
+                .filter(SesionCaja::isEstaAbierta)
+                .orElseThrow(() -> new ReglaNegocioExcepcion("La caja de origen debe estar abierta para anular la venta"));
+    }
+
+    private void revertirCargoDeCredito(Credito credito, Venta venta, Usuario usuario) {
+        BigDecimal financiado = venta.getMontoCreditoCop();
+        BigDecimal nuevoTotal = credito.getMontoTotalCop().subtract(financiado);
+        credito.setMontoTotalCop(nuevoTotal);
+        credito.getCliente().setCupoCreditoCop(nuevoTotal);
+        credito.getCliente().setSaldoCreditoCop(nuevoTotal);
+        creditoRepositorio.save(credito);
+        clienteRepositorio.save(credito.getCliente());
+
+        pagoCreditoRepositorio.save(PagoCredito.builder()
+                .credito(credito)
+                .montoCop(financiado)
+                .metodoPago(PagoCredito.REVERSO_VENTA)
+                .notas("Reversión de venta POS #" + venta.getId())
+                .registradoPor(usuario)
+                .build());
+    }
+
+    private String notaCargoVenta(Long ventaId) {
+        return "DEUDA: Venta POS #" + ventaId;
     }
 
     //Obtiene una venta por su id.
@@ -435,8 +506,11 @@ public class VentaServicio {
                     && usuario.isPuedeAnularVenta()
                     && venta.getVendedor() != null
                     && usuario.getId().equals(venta.getVendedor().getId())
-                    && venta.getMetodoPago() != MetodoPago.CREDITO
-                    && venta.getMontoCreditoCop().signum() == 0);
+                    && !tieneFinanciacion(venta));
+    }
+
+    private boolean tieneFinanciacion(Venta venta) {
+        return venta.getMetodoPago() == MetodoPago.CREDITO || venta.getMontoCreditoCop().signum() > 0;
     }
 
     private boolean esCajaDeLaVenta(Venta venta, SesionCaja caja) {
