@@ -46,6 +46,7 @@ import static org.mockito.Mockito.*;
 class VentaServicioPrueba {
 
     @Mock VentaRepositorio ventaRepositorio;
+    @Mock DevolucionVentaRepositorio devolucionVentaRepositorio;
     @Mock ProductoRepositorio productoRepositorio;
     @Mock MovimientoStockRepositorio movimientoStockRepositorio;
     @Mock ClienteRepositorio clienteRepositorio;
