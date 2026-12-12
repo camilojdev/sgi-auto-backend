@@ -1,5 +1,6 @@
 package com.sgi.auto.pos;
 
+import com.sgi.auto.pos.dto.ResumenVentasHoyDTO;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -26,12 +27,25 @@ public interface VentaRepositorio extends JpaRepository<Venta, Long> {
 
     // Ventas del día para reportes
     @Query("""
-        SELECT v FROM Venta v
+        SELECT v FROM Venta v LEFT JOIN v.vendedor vendedor
         WHERE v.estado = 'COMPLETADA'
           AND v.creadoEn >= :inicioDia
+          AND v.creadoEn < :finDia
+          AND (:vendedorId IS NULL OR vendedor.id = :vendedorId)
         ORDER BY v.creadoEn DESC
         """)
-    Page<Venta> ventasDeHoy(@Param("inicioDia") OffsetDateTime inicioDia, Pageable pageable);
+    Page<Venta> ventasDeHoy(@Param("inicioDia") OffsetDateTime inicioDia, @Param("finDia") OffsetDateTime finDia,
+                           @Param("vendedorId") Long vendedorId, Pageable pageable);
+
+    @Query("""
+        SELECT new com.sgi.auto.pos.dto.ResumenVentasHoyDTO(COUNT(v), COALESCE(SUM(v.totalCop), 0))
+        FROM Venta v
+        WHERE v.estado = 'COMPLETADA' AND v.vendedor.id = :vendedorId
+          AND v.creadoEn >= :inicioDia AND v.creadoEn < :finDia
+        """)
+    ResumenVentasHoyDTO resumirVentasDeVendedor(@Param("vendedorId") Long vendedorId,
+                                               @Param("inicioDia") OffsetDateTime inicioDia,
+                                               @Param("finDia") OffsetDateTime finDia);
 
     // Búsqueda por el código escaneado del código de barras de la factura
     Optional<Venta> findByCodigoSeguro(String codigoSeguro);
