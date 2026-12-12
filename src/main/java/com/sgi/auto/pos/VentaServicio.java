@@ -18,6 +18,7 @@ import com.sgi.auto.inventario.Producto;
 import com.sgi.auto.inventario.ProductoRepositorio;
 import com.sgi.auto.inventario.TipoMovimientoStock;
 import com.sgi.auto.pos.dto.AnulacionDTO;
+import com.sgi.auto.pos.dto.ResumenVentasHoyDTO;
 import com.sgi.auto.pos.dto.VentaCrearDTO;
 import com.sgi.auto.pos.dto.VentaRespuestaDTO;
 import com.sgi.auto.usuarios.Usuario;
@@ -26,6 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -56,6 +58,7 @@ public class VentaServicio {
     private static final BigDecimal FACTOR_PUNTOS = BigDecimal.ONE;
 
     private static final int LONGITUD_CODIGO_SEGURO = 8;
+    private static final ZoneOffset ZONA_CO = ZoneOffset.of("-05:00");
 
     @Transactional
     public VentaRespuestaDTO crear(VentaCrearDTO solicitud) {
@@ -426,10 +429,26 @@ public class VentaServicio {
     //Ventas del día.
     @Transactional(readOnly = true)
     public Page<VentaRespuestaDTO> ventasDeHoy(Pageable pageable) {
-        OffsetDateTime inicioDia = LocalDate.now()
-                .atStartOfDay()
-                .atOffset(ZoneOffset.of("-05:00"));
-        return ventaRepositorio.ventasDeHoy(inicioDia, pageable).map(this::aDTO);
+        Usuario usuario = usuarioParaConsultarVentas();
+        Long vendedorId = usuario.getRol() == RolUsuario.DUENO ? null : usuario.getId();
+        OffsetDateTime inicioDia = LocalDate.now(ZONA_CO).atStartOfDay().atOffset(ZONA_CO);
+        return ventaRepositorio.ventasDeHoy(inicioDia, inicioDia.plusDays(1), vendedorId, pageable).map(this::aDTO);
+    }
+
+    @Transactional(readOnly = true)
+    public ResumenVentasHoyDTO resumirMisVentasDeHoy() {
+        Usuario usuario = usuarioParaConsultarVentas();
+        OffsetDateTime inicioDia = LocalDate.now(ZONA_CO).atStartOfDay().atOffset(ZONA_CO);
+        return ventaRepositorio.resumirVentasDeVendedor(usuario.getId(), inicioDia, inicioDia.plusDays(1));
+    }
+
+    private Usuario usuarioParaConsultarVentas() {
+        Usuario usuario = obtenerUsuarioAutenticado();
+        if (usuario == null || usuario.getId() == null
+                || (usuario.getRol() != RolUsuario.DUENO && usuario.getRol() != RolUsuario.CAJERA)) {
+            throw new AccessDeniedException("No tienes permiso para consultar las ventas del día");
+        }
+        return usuario;
     }
 
     // ── Helpers privados ──────────────────────────────────────

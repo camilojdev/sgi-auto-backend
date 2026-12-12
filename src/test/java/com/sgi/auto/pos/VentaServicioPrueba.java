@@ -17,6 +17,7 @@ import com.sgi.auto.inventario.MovimientoStockRepositorio;
 import com.sgi.auto.inventario.Producto;
 import com.sgi.auto.inventario.ProductoRepositorio;
 import com.sgi.auto.pos.dto.AnulacionDTO;
+import com.sgi.auto.pos.dto.ResumenVentasHoyDTO;
 import com.sgi.auto.pos.dto.VentaCrearDTO;
 import com.sgi.auto.pos.dto.VentaRespuestaDTO;
 import com.sgi.auto.usuarios.RolUsuario;
@@ -29,6 +30,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -376,6 +379,34 @@ class VentaServicioPrueba {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(cajera, null));
         return cajera;
+    }
+
+    @Test
+    void ventasDeHoy_filtraPorCajeraYPermiteAlDuenoConsultarTodas() {
+        Usuario cajera = autenticarCajera(false);
+        var pagina = PageRequest.of(0, 20);
+        when(ventaRepositorio.ventasDeHoy(any(), any(), eq(cajera.getId()), eq(pagina))).thenReturn(Page.empty());
+        when(ventaRepositorio.ventasDeHoy(any(), any(), isNull(), eq(pagina))).thenReturn(Page.empty());
+
+        ventaServicio.ventasDeHoy(pagina);
+        Usuario dueno = Usuario.builder().rol(RolUsuario.DUENO).build();
+        dueno.setId(99L);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(dueno, null));
+        ventaServicio.ventasDeHoy(pagina);
+
+        verify(ventaRepositorio).ventasDeHoy(any(), any(), eq(cajera.getId()), eq(pagina));
+        verify(ventaRepositorio).ventasDeHoy(any(), any(), isNull(), eq(pagina));
+    }
+
+    @Test
+    void resumirMisVentasDeHoy_paraElDueno_consultaSoloSusVentas() {
+        Usuario dueno = Usuario.builder().rol(RolUsuario.DUENO).build();
+        dueno.setId(99L);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(dueno, null));
+        var resumen = new ResumenVentasHoyDTO(2L, new BigDecimal("30000"));
+        when(ventaRepositorio.resumirVentasDeVendedor(eq(dueno.getId()), any(), any())).thenReturn(resumen);
+
+        assertThat(ventaServicio.resumirMisVentasDeHoy()).isEqualTo(resumen);
     }
 
     @AfterEach

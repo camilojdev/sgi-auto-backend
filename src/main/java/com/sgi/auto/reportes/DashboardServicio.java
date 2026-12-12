@@ -56,13 +56,14 @@ public class DashboardServicio {
     // ── Resumen del día ──────────────────────
 
     private DashboardDTO.ResumenDiaDTO calcularResumenDia() {
-        OffsetDateTime inicioDia = LocalDate.now()
-                .atStartOfDay().atOffset(ZONA_CO);
+        LocalDate hoy = LocalDate.now(ZONA_CO);
+        OffsetDateTime inicioDia = hoy.atStartOfDay().atOffset(ZONA_CO);
 
         var ventasHoy = ventaRepositorio.findAll().stream()
                 .filter(v -> v.getEstado() == EstadoVenta.COMPLETADA
                         && v.getCreadoEn() != null
-                        && !v.getCreadoEn().isBefore(inicioDia))
+                        && !v.getCreadoEn().isBefore(inicioDia)
+                        && v.getCreadoEn().isBefore(inicioDia.plusDays(1)))
                 .toList();
 
         BigDecimal ingresos = ventasHoy.stream()
@@ -80,7 +81,7 @@ public class DashboardServicio {
                 .count();
 
         return new DashboardDTO.ResumenDiaDTO(
-                LocalDate.now(),
+                hoy,
                 ventasHoy.size(),
                 ingresos,
                 puntosOtorgados,
