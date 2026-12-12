@@ -1,6 +1,7 @@
 package com.sgi.auto.pos;
 
 import com.sgi.auto.pos.dto.ResumenVentasHoyDTO;
+import com.sgi.auto.reportes.dto.VentaReporteDTO;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -10,9 +11,26 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface VentaRepositorio extends JpaRepository<Venta, Long> {
+
+    @Query("""
+        SELECT new com.sgi.auto.reportes.dto.VentaReporteDTO(
+            v.id, v.numeroVenta, vendedor.nombreCompleto,
+            COALESCE(cliente.nombreCompleto, v.nombreClienteAnonimo), v.metodoPago,
+            v.totalCop, SIZE(v.items), v.creadoEn)
+        FROM Venta v LEFT JOIN v.vendedor vendedor LEFT JOIN v.cliente cliente
+        WHERE v.estado = 'COMPLETADA' AND v.creadoEn >= :inicio AND v.creadoEn < :fin
+          AND (:vendedorId IS NULL OR vendedor.id = :vendedorId)
+          AND v.metodoPago = COALESCE(:metodoPago, v.metodoPago)
+        ORDER BY v.creadoEn DESC, v.id DESC
+        """)
+    List<VentaReporteDTO> consultarReporteVentas(@Param("inicio") OffsetDateTime inicio,
+                                                   @Param("fin") OffsetDateTime fin,
+                                                   @Param("vendedorId") Long vendedorId,
+                                                   @Param("metodoPago") MetodoPago metodoPago);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT v FROM Venta v WHERE v.id = :id")
