@@ -2,8 +2,10 @@ package com.sgi.auto.pos;
 
 import com.sgi.auto.compartido.ApiRespuesta;
 import com.sgi.auto.pos.dto.AnulacionDTO;
+import com.sgi.auto.pos.dto.DevolucionVentaDTO;
 import com.sgi.auto.pos.dto.VentaCrearDTO;
 import com.sgi.auto.pos.dto.VentaRespuestaDTO;
+import com.sgi.auto.usuarios.Usuario;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -12,6 +14,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -24,6 +27,7 @@ public class VentaControlador {
 
     private final VentaServicio ventaServicio;
     private final FacturaPdfServicio facturaPdfServicio;
+    private final DevolucionVentaServicio devolucionVentaServicio;
 
     @PostMapping
     public ResponseEntity<ApiRespuesta<VentaRespuestaDTO>> crear(
@@ -56,6 +60,20 @@ public class VentaControlador {
         return ResponseEntity.ok(ApiRespuesta.exitoso(
                 ventaServicio.anular(id, solicitud),
                 "Venta anulada correctamente"));
+    }
+
+    @GetMapping("/{id}/devoluciones")
+    @PreAuthorize("hasRole('DUENO')")
+    public ApiRespuesta<DevolucionVentaDTO.Detalle> consultarDevoluciones(@PathVariable Long id) {
+        return ApiRespuesta.exitoso(devolucionVentaServicio.consultar(id));
+    }
+
+    @PostMapping("/{id}/devoluciones")
+    @PreAuthorize("hasRole('DUENO')")
+    public ApiRespuesta<DevolucionVentaDTO.Movimiento> registrarDevolucion(
+            @PathVariable Long id, @Valid @RequestBody DevolucionVentaDTO solicitud,
+            @AuthenticationPrincipal Usuario usuario) {
+        return ApiRespuesta.exitoso(devolucionVentaServicio.registrar(id, solicitud, usuario), "Devolución registrada");
     }
 
     @GetMapping("/cliente/{clienteId}")

@@ -50,6 +50,7 @@ public class VentaServicio {
     private final PagoCreditoRepositorio pagoCreditoRepositorio;
     private final SesionCajaRepositorio sesionCajaRepositorio;
     private final MovimientoCajaRepositorio movimientoCajaRepositorio;
+    private final DevolucionVentaRepositorio devolucionVentaRepositorio;
 
     // Regla de negocio: cada COP gastado = 1 punto
     private static final BigDecimal FACTOR_PUNTOS = BigDecimal.ONE;
@@ -257,6 +258,9 @@ public class VentaServicio {
         Usuario usuario = obtenerUsuarioAutenticado();
         if (!tienePermisoParaAnular(venta, usuario)) {
             throw new ReglaNegocioExcepcion("No tienes permiso para anular esta venta");
+        }
+        if (devolucionVentaRepositorio.existsByItemVentaVentaId(ventaId)) {
+            throw new ReglaNegocioExcepcion("La venta tiene devoluciones registradas y no se puede anular");
         }
         boolean tieneCredito = tieneFinanciacion(venta);
         Credito credito = tieneCredito ? validarCreditoParaAnular(venta) : null;
@@ -483,7 +487,8 @@ public class VentaServicio {
 
     private boolean calcularPuedeAnular(Venta venta) {
         Usuario usuario = obtenerUsuarioAutenticado();
-        if (!tienePermisoParaAnular(venta, usuario)) {
+        if (!tienePermisoParaAnular(venta, usuario)
+                || devolucionVentaRepositorio.existsByItemVentaVentaId(venta.getId())) {
             return false;
         }
         return usuario.getRol() == RolUsuario.DUENO
