@@ -26,6 +26,7 @@ public class ReporteControlador {
     private static final ZoneId ZONA_CO = ZoneId.of("America/Bogota");
 
     private final ReporteServicio reporteServicio;
+    private final MovimientoCajaReporteServicio movimientoCajaReporteServicio;
 
     // ── Datos JSON ────────────────────────────────────────────
 
@@ -41,6 +42,22 @@ public class ReporteControlador {
         if (desde == null) desde = hasta.minusMonths(1);
         return ResponseEntity.ok(ApiRespuesta.exitoso(
                 reporteServicio.reporteVentas(desde, hasta, vendedorId, metodoPago)));
+    }
+
+    @GetMapping("/movimientos-caja")
+    public ApiRespuesta<List<MovimientoCajaReporteDTO>> movimientosCaja(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
+            @RequestParam(required = false) Long sesionId,
+            @RequestParam(required = false) MovimientoCajaReporteDTO.Tipo tipo) {
+        return ApiRespuesta.exitoso(movimientoCajaReporteServicio.consultar(desde, hasta, sesionId, tipo));
+    }
+
+    @GetMapping("/movimientos-caja/sesiones")
+    public ApiRespuesta<List<MovimientoCajaReporteDTO.Sesion>> sesionesMovimientosCaja(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
+        return ApiRespuesta.exitoso(movimientoCajaReporteServicio.sesiones(desde, hasta));
     }
 
     @GetMapping("/inventario")

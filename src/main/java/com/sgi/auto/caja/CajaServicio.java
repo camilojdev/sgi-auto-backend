@@ -78,7 +78,7 @@ public class CajaServicio {
         }
 
         registrarMovimiento(guardada, TipoMovimientoCaja.APERTURA,
-                solicitud.saldoInicialCop(), "Saldo inicial de apertura", null);
+                solicitud.saldoInicialCop(), "Saldo inicial de apertura", null, usuarioActual);
 
         log.info("Sesión de caja abierta: id={}, cajera={}, saldoInicial={}",
                 guardada.getId(), cajera.getNombreCompleto(),
@@ -193,7 +193,7 @@ public class CajaServicio {
                         "No tienes ninguna sesión de caja abierta"));
 
         registrarMovimiento(sesion, TipoMovimientoCaja.GASTO,
-                solicitud.montoCop(), solicitud.descripcion(), null);
+                solicitud.montoCop(), solicitud.descripcion(), null, cajera);
 
         sesion.setTotalGastosCop(
                 sesion.getTotalGastosCop().add(solicitud.montoCop()));
@@ -214,7 +214,7 @@ public class CajaServicio {
 
         registrarMovimiento(sesion, TipoMovimientoCaja.EGRESO_DUENO,
                 solicitud.montoCop(),
-                "Egreso dueño: " + solicitud.descripcion(), null);
+                "Egreso dueño: " + solicitud.descripcion(), null, dueno);
 
         sesion.setTotalGastosCop(
                 sesion.getTotalGastosCop().add(solicitud.montoCop()));
@@ -228,7 +228,7 @@ public class CajaServicio {
                                          BigDecimal montoEfectivo, BigDecimal montoTransferencia, BigDecimal montoCredito) {
         sesionCajaRepositorio.buscarAbiertaParaActualizar(cajeraId).ifPresent(sesion -> {
             registrarMovimiento(sesion, TipoMovimientoCaja.VENTA,
-                    monto, "Venta POS #" + ventaId, ventaId);
+                    monto, "Venta POS #" + ventaId, ventaId, sesion.getCajera());
             sesion.setTotalVentasCop(sesion.getTotalVentasCop().add(monto));
             sesion.setTotalEfectivoCop(sesion.getTotalEfectivoCop().add(montoEfectivo));
             sesion.setTotalTransferenciaCop(sesion.getTotalTransferenciaCop().add(montoTransferencia));
@@ -244,7 +244,8 @@ public class CajaServicio {
             TipoMovimientoCaja tipo,
             BigDecimal monto,
             String descripcion,
-            Long ventaId) {
+            Long ventaId,
+            Usuario registradoPor) {
 
         movimientoCajaRepositorio.save(MovimientoCaja.builder()
                 .sesion(sesion)
@@ -252,6 +253,7 @@ public class CajaServicio {
                 .montoCop(monto)
                 .descripcion(descripcion)
                 .ventaId(ventaId)
+                .registradoPor(registradoPor)
                 .build());
     }
 
