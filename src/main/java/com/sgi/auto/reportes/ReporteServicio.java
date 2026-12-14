@@ -1,9 +1,11 @@
 package com.sgi.auto.reportes;
 
 import com.sgi.auto.clientes.CreditoRepositorio;
+import com.sgi.auto.compartido.ReglaNegocioExcepcion;
 import com.sgi.auto.inventario.MovimientoStockRepositorio;
 import com.sgi.auto.inventario.ProductoRepositorio;
 import com.sgi.auto.pos.VentaRepositorio;
+import com.sgi.auto.pos.MetodoPago;
 import com.sgi.auto.reportes.dto.*;
 import com.sgi.auto.taller.OrdenDeTrabajoRepositorio;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +22,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -31,6 +35,8 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class ReporteServicio {
+    private static final ZoneId ZONA_CO = ZoneId.of("America/Bogota");
+    private static final DateTimeFormatter FECHA_EXCEL = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
     private final VentaRepositorio ventaRepositorio;
     private final ProductoRepositorio productoRepositorio;
@@ -41,25 +47,13 @@ public class ReporteServicio {
     // ── Reporte de Ventas ────────────────────────────
 
     @Transactional(readOnly = true)
-    public List<VentaReporteDTO> reporteVentas(LocalDate desde, LocalDate hasta) {
-        OffsetDateTime inicio = desde.atStartOfDay().atOffset(ZoneOffset.of("-05:00"));
-        OffsetDateTime fin = hasta.plusDays(1).atStartOfDay().atOffset(ZoneOffset.of("-05:00"));
-
-        return ventaRepositorio.findAll().stream()
-                .filter(v -> v.getCreadoEn() != null
-                        && !v.getCreadoEn().isBefore(inicio)
-                        && v.getCreadoEn().isBefore(fin)
-                        && v.getEstado().name().equals("COMPLETADA"))
-                .map(v -> new VentaReporteDTO(
-                        v.getId(),
-                        v.getCliente() != null
-                                ? v.getCliente().getNombreCompleto()
-                                : v.getNombreClienteAnonimo(),
-                        v.getMetodoPago().name(),
-                        v.getTotalCop(),
-                        v.getItems().size(),
-                        v.getCreadoEn()))
-                .toList();
+    public List<VentaReporteDTO> reporteVentas(LocalDate desde, LocalDate hasta, Long vendedorId, MetodoPago metodoPago) {
+        if (desde.isAfter(hasta)) {
+            throw new ReglaNegocioExcepcion("La fecha inicial debe ser anterior o igual a la fecha final");
+        }
+        OffsetDateTime inicio = desde.atStartOfDay(ZONA_CO).toOffsetDateTime();
+        OffsetDateTime fin = hasta.plusDays(1).atStartOfDay(ZONA_CO).toOffsetDateTime();
+        return ventaRepositorio.consultarReporteVentas(inicio, fin, vendedorId, metodoPago);
     }
 
     // ── Reporte de Inventario ────────────────────────
@@ -160,7 +154,7 @@ public class ReporteServicio {
 
             // Fila de encabezados
             Row encabezado = hoja.createRow(0);
-            String[] columnas = {"ID", "Cliente", "Método Pago", "Total (COP)", "Items", "Fecha"};
+            String[] columnas = {"Venta", "Fecha (Colombia)", "Vendedor", "Cliente", "Método de pago", "Ítems", "Total (COP)"};
             for (int i = 0; i < columnas.length; i++) {
                 Cell celda = encabezado.createCell(i);
                 celda.setCellValue(columnas[i]);
@@ -171,14 +165,18 @@ public class ReporteServicio {
             int fila = 1;
             for (VentaReporteDTO venta : ventas) {
                 Row row = hoja.createRow(fila++);
-                row.createCell(0).setCellValue(venta.id());
-                row.createCell(1).setCellValue(venta.nombreCliente());
-                row.createCell(2).setCellValue(venta.metodoPago());
-                row.createCell(3).setCellValue(venta.totalCop().doubleValue());
-                row.createCell(4).setCellValue(venta.cantidadItems());
-                row.createCell(5).setCellValue(
-                        venta.fecha() != null ? venta.fecha().toString() : "");
+                row.createCell(0).setCellValue(venta.numeroVenta() != null ? venta.numeroVenta() : "#" + venta.id());
+                row.createCell(1).setCellValue(venta.fecha().atZoneSameInstant(ZONA_CO).format(FECHA_EXCEL));
+                row.createCell(2).setCellValue(venta.nombreVendedor() != null ? venta.nombreVendedor() : "Sin vendedor");
+                row.createCell(3).setCellValue(venta.nombreCliente() != null ? venta.nombreCliente() : "Ocasional");
+                row.createCell(4).setCellValue(venta.metodoPago().name());
+                row.createCell(5).setCellValue(venta.cantidadItems());
+                row.createCell(6).setCellValue(venta.totalCop().doubleValue());
             }
+            Row totales = hoja.createRow(fila);
+            totales.createCell(0).setCellValue("Total de " + ventas.size() + " ventas");
+            totales.createCell(6).setCellValue(ventas.stream().map(VentaReporteDTO::totalCop)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add).doubleValue());
 
             // Ajustar ancho de columnas
             for (int i = 0; i < columnas.length; i++) {

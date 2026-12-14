@@ -23,7 +23,8 @@ public record VentaRespuestaDTO(
         String razonAnulacion,
         int puntosGanados,
         List<ItemVentaRespuestaDTO> items,
-        OffsetDateTime creadoEn
+        OffsetDateTime creadoEn,
+        boolean puedeAnular
 ) {
     public record ItemVentaRespuestaDTO(
             Long productoId,

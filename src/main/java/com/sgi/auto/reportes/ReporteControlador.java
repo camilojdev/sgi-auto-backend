@@ -1,6 +1,7 @@
 package com.sgi.auto.reportes;
 
 import com.sgi.auto.compartido.ApiRespuesta;
+import com.sgi.auto.pos.MetodoPago;
 import com.sgi.auto.reportes.dto.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 
 @Slf4j
@@ -21,8 +23,10 @@ import java.util.List;
 @RequiredArgsConstructor
 @PreAuthorize("hasRole('DUENO')")
 public class ReporteControlador {
+    private static final ZoneId ZONA_CO = ZoneId.of("America/Bogota");
 
     private final ReporteServicio reporteServicio;
+    private final MovimientoCajaReporteServicio movimientoCajaReporteServicio;
 
     // ── Datos JSON ────────────────────────────────────────────
 
@@ -31,11 +35,29 @@ public class ReporteControlador {
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
             @RequestParam(required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
-        if (desde == null) desde = LocalDate.now().minusMonths(1);
-        if (hasta == null) hasta = LocalDate.now();
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
+            @RequestParam(required = false) Long vendedorId,
+            @RequestParam(required = false) MetodoPago metodoPago) {
+        if (hasta == null) hasta = LocalDate.now(ZONA_CO);
+        if (desde == null) desde = hasta.minusMonths(1);
         return ResponseEntity.ok(ApiRespuesta.exitoso(
-                reporteServicio.reporteVentas(desde, hasta)));
+                reporteServicio.reporteVentas(desde, hasta, vendedorId, metodoPago)));
+    }
+
+    @GetMapping("/movimientos-caja")
+    public ApiRespuesta<List<MovimientoCajaReporteDTO>> movimientosCaja(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
+            @RequestParam(required = false) Long sesionId,
+            @RequestParam(required = false) MovimientoCajaReporteDTO.Tipo tipo) {
+        return ApiRespuesta.exitoso(movimientoCajaReporteServicio.consultar(desde, hasta, sesionId, tipo));
+    }
+
+    @GetMapping("/movimientos-caja/sesiones")
+    public ApiRespuesta<List<MovimientoCajaReporteDTO.Sesion>> sesionesMovimientosCaja(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta) {
+        return ApiRespuesta.exitoso(movimientoCajaReporteServicio.sesiones(desde, hasta));
     }
 
     @GetMapping("/inventario")
@@ -78,12 +100,14 @@ public class ReporteControlador {
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
             @RequestParam(required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
+            @RequestParam(required = false) Long vendedorId,
+            @RequestParam(required = false) MetodoPago metodoPago)
             throws IOException {
-        if (desde == null) desde = LocalDate.now().minusMonths(1);
-        if (hasta == null) hasta = LocalDate.now();
+        if (hasta == null) hasta = LocalDate.now(ZONA_CO);
+        if (desde == null) desde = hasta.minusMonths(1);
 
-        List<VentaReporteDTO> datos = reporteServicio.reporteVentas(desde, hasta);
+        List<VentaReporteDTO> datos = reporteServicio.reporteVentas(desde, hasta, vendedorId, metodoPago);
         byte[] excel = reporteServicio.exportarVentasExcel(datos);
 
         return ResponseEntity.ok()

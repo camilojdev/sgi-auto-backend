@@ -8,7 +8,9 @@ import com.sgi.auto.usuarios.UsuarioRepositorio;
 import com.sgi.auto.usuarios.RolUsuario;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -51,12 +53,12 @@ public class CajaServicio {
                         "No se encontró el usuario con id: " + solicitud.cajeraId()))
                 : usuarioActual;
 
-        // Solo puede haber una sesión abierta a la vez POR CAJERA
+        String mensajeCajaAbierta = abriendoParaOtro
+                ? cajera.getNombreCompleto() + " ya tiene una sesión de caja abierta."
+                : "Ya tienes una sesión de caja abierta. Ciérrela antes de abrir una nueva.";
+
         sesionCajaRepositorio.buscarSesionAbiertaPorCajera(cajera.getId()).ifPresent(s -> {
-            throw new ReglaNegocioExcepcion(
-                    abriendoParaOtro
-                            ? cajera.getNombreCompleto() + " ya tiene una sesión de caja abierta."
-                            : "Ya tienes una sesión de caja abierta. Ciérrela antes de abrir una nueva.");
+            throw new ReglaNegocioExcepcion(mensajeCajaAbierta);
         });
 
         SesionCaja sesion = SesionCaja.builder()
@@ -64,10 +66,19 @@ public class CajaServicio {
                 .saldoInicialCop(solicitud.saldoInicialCop())
                 .build();
 
-        SesionCaja guardada = sesionCajaRepositorio.save(sesion);
+        SesionCaja guardada;
+        try {
+            guardada = sesionCajaRepositorio.saveAndFlush(sesion);
+        } catch (DataIntegrityViolationException ex) {
+            if (ex.getCause() instanceof ConstraintViolationException violacion
+                    && "uq_sesiones_caja_abierta_por".equals(violacion.getConstraintName())) {
+                throw new ReglaNegocioExcepcion(mensajeCajaAbierta);
+            }
+            throw ex;
+        }
 
         registrarMovimiento(guardada, TipoMovimientoCaja.APERTURA,
-                solicitud.saldoInicialCop(), "Saldo inicial de apertura", null);
+                solicitud.saldoInicialCop(), "Saldo inicial de apertura", null, usuarioActual);
 
         log.info("Sesión de caja abierta: id={}, cajera={}, saldoInicial={}",
                 guardada.getId(), cajera.getNombreCompleto(),
@@ -79,7 +90,7 @@ public class CajaServicio {
     @Transactional
     public SesionCajaRespuestaDTO cerrarSesion(CierreCajaDTO solicitud) {
 
-        SesionCaja sesion = sesionCajaRepositorio.findById(solicitud.sesionId())
+        SesionCaja sesion = sesionCajaRepositorio.buscarParaActualizar(solicitud.sesionId())
                 .orElseThrow(() -> new RecursoNoEncontradoExcepcion(
                         "No se encontró la sesión de caja con id: " + solicitud.sesionId()));
 
@@ -97,10 +108,7 @@ public class CajaServicio {
                             + " ya está cerrada.");
         }
 
-        BigDecimal saldoEsperado = sesion.getSaldoInicialCop()
-                .add(sesion.getTotalVentasCop())
-                .add(sesion.getTotalAbonosCreditoCop())
-                .subtract(sesion.getTotalGastosCop());
+        BigDecimal saldoEsperado = calcularEfectivoEsperado(sesion);
 
         BigDecimal diferencia = solicitud.saldoFinalContadoCop()
                 .subtract(saldoEsperado);
@@ -180,12 +188,12 @@ public class CajaServicio {
     public void registrarGasto(GastoDTO solicitud) {
         Usuario cajera = obtenerUsuarioActual();
 
-        SesionCaja sesion = sesionCajaRepositorio.buscarSesionAbiertaPorCajera(cajera.getId())
+        SesionCaja sesion = sesionCajaRepositorio.buscarAbiertaParaActualizar(cajera.getId())
                 .orElseThrow(() -> new ReglaNegocioExcepcion(
                         "No tienes ninguna sesión de caja abierta"));
 
         registrarMovimiento(sesion, TipoMovimientoCaja.GASTO,
-                solicitud.montoCop(), solicitud.descripcion(), null);
+                solicitud.montoCop(), solicitud.descripcion(), null, cajera);
 
         sesion.setTotalGastosCop(
                 sesion.getTotalGastosCop().add(solicitud.montoCop()));
@@ -200,13 +208,13 @@ public class CajaServicio {
     public void registrarEgresoDueno(GastoDTO solicitud) {
         Usuario dueno = obtenerUsuarioActual();
 
-        SesionCaja sesion = sesionCajaRepositorio.buscarSesionAbiertaPorCajera(dueno.getId())
+        SesionCaja sesion = sesionCajaRepositorio.buscarAbiertaParaActualizar(dueno.getId())
                 .orElseThrow(() -> new ReglaNegocioExcepcion(
                         "No tienes ninguna sesión de caja abierta"));
 
         registrarMovimiento(sesion, TipoMovimientoCaja.EGRESO_DUENO,
                 solicitud.montoCop(),
-                "Egreso dueño: " + solicitud.descripcion(), null);
+                "Egreso dueño: " + solicitud.descripcion(), null, dueno);
 
         sesion.setTotalGastosCop(
                 sesion.getTotalGastosCop().add(solicitud.montoCop()));
@@ -218,9 +226,9 @@ public class CajaServicio {
     @Transactional
     public void registrarIngresoPorVenta(Long cajeraId, BigDecimal monto, Long ventaId,
                                          BigDecimal montoEfectivo, BigDecimal montoTransferencia, BigDecimal montoCredito) {
-        sesionCajaRepositorio.buscarSesionAbiertaPorCajera(cajeraId).ifPresent(sesion -> {
+        sesionCajaRepositorio.buscarAbiertaParaActualizar(cajeraId).ifPresent(sesion -> {
             registrarMovimiento(sesion, TipoMovimientoCaja.VENTA,
-                    monto, "Venta POS #" + ventaId, ventaId);
+                    monto, "Venta POS #" + ventaId, ventaId, sesion.getCajera());
             sesion.setTotalVentasCop(sesion.getTotalVentasCop().add(monto));
             sesion.setTotalEfectivoCop(sesion.getTotalEfectivoCop().add(montoEfectivo));
             sesion.setTotalTransferenciaCop(sesion.getTotalTransferenciaCop().add(montoTransferencia));
@@ -236,7 +244,8 @@ public class CajaServicio {
             TipoMovimientoCaja tipo,
             BigDecimal monto,
             String descripcion,
-            Long ventaId) {
+            Long ventaId,
+            Usuario registradoPor) {
 
         movimientoCajaRepositorio.save(MovimientoCaja.builder()
                 .sesion(sesion)
@@ -244,6 +253,7 @@ public class CajaServicio {
                 .montoCop(monto)
                 .descripcion(descripcion)
                 .ventaId(ventaId)
+                .registradoPor(registradoPor)
                 .build());
     }
 
@@ -261,14 +271,22 @@ public class CajaServicio {
                         "No se encontró la sesión de caja con id: " + id));
     }
 
+    @Transactional(readOnly = true)
+    public BigDecimal calcularEfectivoEsperado(SesionCaja sesion) {
+        if (!sesion.isEstaAbierta() && sesion.getSaldoFinalCop() != null && sesion.getDiferenciaCop() != null) {
+            return sesion.getSaldoFinalCop().subtract(sesion.getDiferenciaCop());
+        }
+
+        // El total de efectivo ya incluye los abonos recibidos en efectivo.
+        return sesion.getSaldoInicialCop()
+                .add(sesion.getTotalEfectivoCop())
+                .subtract(movimientoCajaRepositorio.sumarVueltoNetoEnEfectivo(sesion.getId()))
+                .subtract(sesion.getTotalGastosCop());
+    }
+
     private SesionCajaRespuestaDTO aDTO(SesionCaja sesion) {
         List<MovimientoCaja> movimientos =
                 movimientoCajaRepositorio.listarPorSesion(sesion.getId());
-
-        BigDecimal saldoEsperado = sesion.getSaldoInicialCop()
-                .add(sesion.getTotalVentasCop())
-                .add(sesion.getTotalAbonosCreditoCop())
-                .subtract(sesion.getTotalGastosCop());
 
         List<SesionCajaRespuestaDTO.MovimientoRespuestaDTO> movimientosDTO =
                 movimientos.stream()
@@ -292,7 +310,7 @@ public class CajaServicio {
                 sesion.getTotalGastosCop(),
                 sesion.getTotalAbonosCreditoCop(),
                 sesion.getDiferenciaCop(),
-                saldoEsperado,
+                calcularEfectivoEsperado(sesion),
                 sesion.isEstaAbierta(),
                 sesion.getAbiertaEn(),
                 sesion.getCerradaEn(),

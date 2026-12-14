@@ -1,8 +1,10 @@
 package com.sgi.auto.clientes;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -10,11 +12,19 @@ import java.util.Optional;
 
 public interface ClienteRepositorio extends JpaRepository<Cliente, Long> {
 
-    // Búsqueda full-text con índice GIN
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Cliente c WHERE c.id = :clienteId AND c.eliminadoEn IS NULL")
+    Optional<Cliente> buscarParaVentaACredito(@Param("clienteId") Long clienteId);
+
+    // Búsqueda por palabras del nombre, fragmento del nombre o prefijo de identificación
     @Query(value = """
             SELECT * FROM clientes
             WHERE eliminado_en IS NULL
-              AND fn_texto_busqueda(nombre_completo) @@ plainto_tsquery('spanish', :termino)
+              AND (
+                public.fn_texto_busqueda(nombre_completo) @@ plainto_tsquery('spanish', :termino)
+                OR strpos(public.unaccent(lower(nombre_completo)), public.unaccent(lower(:termino))) > 0
+                OR starts_with(numero_identificacion, :termino)
+              )
             ORDER BY nombre_completo
             LIMIT 20
             """, nativeQuery = true)

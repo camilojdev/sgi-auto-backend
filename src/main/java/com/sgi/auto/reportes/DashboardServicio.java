@@ -1,5 +1,6 @@
 package com.sgi.auto.reportes;
 
+import com.sgi.auto.caja.CajaServicio;
 import com.sgi.auto.caja.SesionCaja;
 import com.sgi.auto.caja.SesionCajaRepositorio;
 import com.sgi.auto.clientes.CreditoRepositorio;
@@ -33,6 +34,7 @@ public class DashboardServicio {
     private final OrdenDeTrabajoRepositorio otRepositorio;
     private final CreditoRepositorio creditoRepositorio;
     private final SesionCajaRepositorio sesionCajaRepositorio;
+    private final CajaServicio cajaServicio;
     private final UsuarioRepositorio usuarioRepositorio;
     private static final ZoneOffset ZONA_CO = ZoneOffset.of("-05:00");
 
@@ -54,13 +56,14 @@ public class DashboardServicio {
     // ── Resumen del día ──────────────────────
 
     private DashboardDTO.ResumenDiaDTO calcularResumenDia() {
-        OffsetDateTime inicioDia = LocalDate.now()
-                .atStartOfDay().atOffset(ZONA_CO);
+        LocalDate hoy = LocalDate.now(ZONA_CO);
+        OffsetDateTime inicioDia = hoy.atStartOfDay().atOffset(ZONA_CO);
 
         var ventasHoy = ventaRepositorio.findAll().stream()
                 .filter(v -> v.getEstado() == EstadoVenta.COMPLETADA
                         && v.getCreadoEn() != null
-                        && !v.getCreadoEn().isBefore(inicioDia))
+                        && !v.getCreadoEn().isBefore(inicioDia)
+                        && v.getCreadoEn().isBefore(inicioDia.plusDays(1)))
                 .toList();
 
         BigDecimal ingresos = ventasHoy.stream()
@@ -78,7 +81,7 @@ public class DashboardServicio {
                 .count();
 
         return new DashboardDTO.ResumenDiaDTO(
-                LocalDate.now(),
+                hoy,
                 ventasHoy.size(),
                 ingresos,
                 puntosOtorgados,
@@ -135,6 +138,7 @@ public class DashboardServicio {
                 hoy,
                 (int) activas,
                 (int) enReparacion,
+                (int) contarPorEstado(otsMecanico, EstadoOT.ESPERANDO_REPUESTO),
                 (int) listas,
                 (int) entregadasHoy,
                 otsMes.size(),
@@ -236,18 +240,13 @@ public class DashboardServicio {
                 .map(SesionCaja::getTotalGastosCop)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal totalAbonos = sesionesAbiertas.stream()
-                .map(SesionCaja::getTotalAbonosCreditoCop)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
         BigDecimal saldoInicial = sesionesAbiertas.stream()
                 .map(SesionCaja::getSaldoInicialCop)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal saldoEsperado = saldoInicial
-                .add(totalVentas)
-                .add(totalAbonos)
-                .subtract(totalGastos);
+        BigDecimal saldoEsperado = sesionesAbiertas.stream()
+                .map(cajaServicio::calcularEfectivoEsperado)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         return new DashboardDTO.ResumenCajaDTO(
                 true,

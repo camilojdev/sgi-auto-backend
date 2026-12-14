@@ -131,12 +131,12 @@ class FidelizacionServicioPrueba {
     @Test
     @DisplayName("Pago de crédito actualiza monto pagado")
     void registrarPago_montoValido_actualizaMontoPagado() {
+        when(clienteRepositorio.buscarParaVentaACredito(1L)).thenReturn(Optional.of(clientePrueba));
         when(creditoRepositorio.buscarActivoPorCliente(1L))
                 .thenReturn(Optional.of(creditoPrueba));
         when(creditoRepositorio.save(any())).thenReturn(creditoPrueba);
         when(pagoCreditoRepositorio.save(any())).thenReturn(new PagoCredito());
         when(usuarioRepositorio.buscarPorNombreUsuario("admin")).thenReturn(Optional.empty());
-        when(sesionCajaRepositorio.buscarSesionAbiertaPorCajera(any())).thenReturn(Optional.empty());
 
         fidelizacionServicio.registrarPago(1L,
                 new PagoCreditoDTO(new BigDecimal("100000"), "Abono mensual", "EFECTIVO"));
@@ -148,6 +148,7 @@ class FidelizacionServicioPrueba {
     @Test
     @DisplayName("Pago que supera la deuda lanza ReglaNegocioExcepcion")
     void registrarPago_montoExcesivo_lanzaReglaNegocio() {
+        when(clienteRepositorio.buscarParaVentaACredito(1L)).thenReturn(Optional.of(clientePrueba));
         when(creditoRepositorio.buscarActivoPorCliente(1L))
                 .thenReturn(Optional.of(creditoPrueba));
 

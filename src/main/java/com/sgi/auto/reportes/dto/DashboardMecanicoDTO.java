@@ -8,6 +8,7 @@ public record DashboardMecanicoDTO(
         LocalDate fecha,
         int otsActivasHoy,
         int otsEnReparacion,
+        int otsEsperandoRepuesto,
         int otsListas,
         int otsEntregadasHoy,
         int otsTotalesDelMes,

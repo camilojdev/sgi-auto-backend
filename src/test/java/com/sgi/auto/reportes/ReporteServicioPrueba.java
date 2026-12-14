@@ -1,16 +1,16 @@
 package com.sgi.auto.reportes;
 
 import com.sgi.auto.clientes.CreditoRepositorio;
+import com.sgi.auto.compartido.ReglaNegocioExcepcion;
 import com.sgi.auto.inventario.MovimientoStockRepositorio;
 import com.sgi.auto.inventario.Producto;
 import com.sgi.auto.inventario.ProductoRepositorio;
-import com.sgi.auto.pos.EstadoVenta;
 import com.sgi.auto.pos.MetodoPago;
-import com.sgi.auto.pos.Venta;
 import com.sgi.auto.pos.VentaRepositorio;
 import com.sgi.auto.reportes.dto.ProductoReporteDTO;
 import com.sgi.auto.reportes.dto.VentaReporteDTO;
 import com.sgi.auto.taller.OrdenDeTrabajoRepositorio;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,12 +19,11 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
@@ -42,20 +41,10 @@ class ReporteServicioPrueba {
 
     @InjectMocks ReporteServicio reporteServicio;
 
-    private Venta ventaPrueba;
     private Producto productoPrueba;
 
     @BeforeEach
     void configurar() {
-        ventaPrueba = new Venta();
-        ventaPrueba.setId(1L);
-        ventaPrueba.setEstado(EstadoVenta.COMPLETADA);
-        ventaPrueba.setMetodoPago(MetodoPago.EFECTIVO);
-        ventaPrueba.setTotalCop(new BigDecimal("130000"));
-        ventaPrueba.setNombreClienteAnonimo("Cliente general");
-        ventaPrueba.setCreadoEn(OffsetDateTime.now(ZoneOffset.of("-05:00")));
-        ventaPrueba.setItems(new ArrayList<>());
-
         productoPrueba = new Producto();
         productoPrueba.setId(1L);
         productoPrueba.setCodigo("ALT-001");
@@ -68,28 +57,28 @@ class ReporteServicioPrueba {
     }
 
     @Test
-    @DisplayName("Reporte de ventas filtra por fecha correctamente")
+    @DisplayName("Reporte de ventas pasa los filtros y los límites del día de Colombia al repositorio")
     void reporteVentas_filtroPorFecha_retornaVentasEnRango() {
-        when(ventaRepositorio.findAll()).thenReturn(List.of(ventaPrueba));
+        var venta = new VentaReporteDTO(1L, "V-001", "María López", "Juan García", MetodoPago.EFECTIVO,
+                new BigDecimal("130000"), 2, OffsetDateTime.parse("2026-12-12T09:00:00-05:00"));
+        var inicio = OffsetDateTime.parse("2026-12-12T00:00:00-05:00");
+        var fin = inicio.plusDays(1);
+        when(ventaRepositorio.consultarReporteVentas(inicio, fin, 7L, MetodoPago.EFECTIVO))
+                .thenReturn(List.of(venta));
 
         List<VentaReporteDTO> resultado = reporteServicio.reporteVentas(
-                LocalDate.now().minusDays(1), LocalDate.now());
+                inicio.toLocalDate(), inicio.toLocalDate(), 7L, MetodoPago.EFECTIVO);
 
-        assertThat(resultado).hasSize(1);
-        assertThat(resultado.get(0).totalCop())
-                .isEqualByComparingTo("130000");
+        assertThat(resultado).containsExactly(venta);
     }
 
     @Test
-    @DisplayName("Reporte de ventas excluye ventas anuladas")
-    void reporteVentas_ventaAnulada_noSeIncluye() {
-        ventaPrueba.setEstado(EstadoVenta.ANULADA);
-        when(ventaRepositorio.findAll()).thenReturn(List.of(ventaPrueba));
-
-        List<VentaReporteDTO> resultado = reporteServicio.reporteVentas(
-                LocalDate.now().minusDays(1), LocalDate.now());
-
-        assertThat(resultado).isEmpty();
+    @DisplayName("Reporte de ventas rechaza un rango invertido")
+    void reporteVentas_fechasInvertidas_noConsulta() {
+        LocalDate hoy = LocalDate.of(2026, 12, 12);
+        assertThatThrownBy(() -> reporteServicio.reporteVentas(hoy, hoy.minusDays(1), null, null))
+                .isInstanceOf(ReglaNegocioExcepcion.class);
+        verifyNoInteractions(ventaRepositorio);
     }
 
     @Test
@@ -120,16 +109,18 @@ class ReporteServicioPrueba {
     @DisplayName("Exportar ventas a Excel genera bytes válidos")
     void exportarVentasExcel_conDatos_generaArchivoValido() throws IOException {
         List<VentaReporteDTO> ventas = List.of(
-                new VentaReporteDTO(1L, "Juan García", "EFECTIVO",
+                new VentaReporteDTO(1L, "V-001", "María López", "Juan García", MetodoPago.EFECTIVO,
                         new BigDecimal("130000"), 2,
                         OffsetDateTime.now()));
 
         byte[] resultado = reporteServicio.exportarVentasExcel(ventas);
 
-        assertThat(resultado).isNotEmpty();
-        // Los archivos XLSX empiezan con la firma PK (ZIP)
-        assertThat(resultado[0]).isEqualTo((byte) 'P');
-        assertThat(resultado[1]).isEqualTo((byte) 'K');
+        try (var libro = new XSSFWorkbook(new ByteArrayInputStream(resultado))) {
+            var hoja = libro.getSheet("Ventas");
+            assertThat(hoja.getRow(1).getCell(0).getStringCellValue()).isEqualTo("V-001");
+            assertThat(hoja.getRow(1).getCell(2).getStringCellValue()).isEqualTo("María López");
+            assertThat(hoja.getRow(2).getCell(6).getNumericCellValue()).isEqualTo(130000);
+        }
     }
 
     @Test

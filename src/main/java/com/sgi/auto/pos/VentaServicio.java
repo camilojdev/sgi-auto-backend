@@ -1,10 +1,13 @@
 package com.sgi.auto.pos;
 
 import com.sgi.auto.caja.*;
+import com.sgi.auto.usuarios.RolUsuario;
 import com.sgi.auto.clientes.Cliente;
 import com.sgi.auto.clientes.ClienteRepositorio;
 import com.sgi.auto.clientes.CreditoRepositorio;
 import com.sgi.auto.clientes.Credito;
+import com.sgi.auto.clientes.PagoCredito;
+import com.sgi.auto.clientes.PagoCreditoRepositorio;
 import com.sgi.auto.compartido.ConflictoExcepcion;
 import com.sgi.auto.compartido.GeneradorCodigoSeguro;
 import com.sgi.auto.compartido.RecursoNoEncontradoExcepcion;
@@ -15,15 +18,16 @@ import com.sgi.auto.inventario.Producto;
 import com.sgi.auto.inventario.ProductoRepositorio;
 import com.sgi.auto.inventario.TipoMovimientoStock;
 import com.sgi.auto.pos.dto.AnulacionDTO;
+import com.sgi.auto.pos.dto.ResumenVentasHoyDTO;
 import com.sgi.auto.pos.dto.VentaCrearDTO;
 import com.sgi.auto.pos.dto.VentaRespuestaDTO;
 import com.sgi.auto.usuarios.Usuario;
-import com.sgi.auto.usuarios.UsuarioRepositorio;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -32,6 +36,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -44,14 +49,16 @@ public class VentaServicio {
     private final ClienteRepositorio clienteRepositorio;
     private final CajaServicio cajaServicio;
     private final CreditoRepositorio creditoRepositorio;
+    private final PagoCreditoRepositorio pagoCreditoRepositorio;
     private final SesionCajaRepositorio sesionCajaRepositorio;
-    private final UsuarioRepositorio usuarioRepositorio;
     private final MovimientoCajaRepositorio movimientoCajaRepositorio;
+    private final DevolucionVentaRepositorio devolucionVentaRepositorio;
 
     // Regla de negocio: cada COP gastado = 1 punto
     private static final BigDecimal FACTOR_PUNTOS = BigDecimal.ONE;
 
     private static final int LONGITUD_CODIGO_SEGURO = 8;
+    private static final ZoneOffset ZONA_CO = ZoneOffset.of("-05:00");
 
     @Transactional
     public VentaRespuestaDTO crear(VentaCrearDTO solicitud) {
@@ -62,6 +69,17 @@ public class VentaServicio {
             log.info("Venta duplicada detectada por idempotencia: clave={}",
                     solicitud.claveIdempotencia());
             return aDTO(ventaExistente.get());
+        }
+
+        BigDecimal creditoMixto = solicitud.metodoPago() == MetodoPago.MIXTO
+                && solicitud.montoCreditoCop() != null
+                ? solicitud.montoCreditoCop() : BigDecimal.ZERO;
+        if (creditoMixto.signum() < 0) {
+            throw new ReglaNegocioExcepcion("El monto a crédito no puede ser negativo");
+        }
+        boolean requiereCliente = solicitud.metodoPago() == MetodoPago.CREDITO || creditoMixto.signum() > 0;
+        if (requiereCliente && solicitud.clienteId() == null) {
+            throw new ReglaNegocioExcepcion("Selecciona un cliente para registrar el monto a crédito");
         }
 
         Venta venta = new Venta();
@@ -81,7 +99,10 @@ public class VentaServicio {
                         : BigDecimal.ZERO);
 
         if (solicitud.clienteId() != null) {
-            Cliente cliente = clienteRepositorio.findById(solicitud.clienteId())
+            var clienteEncontrado = requiereCliente
+                    ? clienteRepositorio.buscarParaVentaACredito(solicitud.clienteId())
+                    : clienteRepositorio.findById(solicitud.clienteId());
+            Cliente cliente = clienteEncontrado
                     .orElseThrow(() -> new RecursoNoEncontradoExcepcion(
                             "No se encontró el cliente con id: " + solicitud.clienteId()));
             venta.setCliente(cliente);
@@ -153,20 +174,24 @@ public class VentaServicio {
         if (total.compareTo(BigDecimal.ZERO) < 0) total = BigDecimal.ZERO;
         venta.setTotalCop(total);
 
-        BigDecimal montoEfectivo = solicitud.montoEfectivoCop() != null
+        BigDecimal montoEfectivo = solicitud.metodoPago() == MetodoPago.MIXTO && solicitud.montoEfectivoCop() != null
                 ? solicitud.montoEfectivoCop() : BigDecimal.ZERO;
-        BigDecimal montoTransferencia = solicitud.montoTransferenciaCop() != null
+        BigDecimal montoTransferencia = solicitud.metodoPago() == MetodoPago.MIXTO && solicitud.montoTransferenciaCop() != null
                 ? solicitud.montoTransferenciaCop() : BigDecimal.ZERO;
-        BigDecimal montoCredito = solicitud.montoCreditoCop() != null
-                ? solicitud.montoCreditoCop() : BigDecimal.ZERO;
+        BigDecimal montoCredito = solicitud.metodoPago() == MetodoPago.CREDITO ? total : creditoMixto;
 
         if (solicitud.metodoPago() == MetodoPago.EFECTIVO) {
             montoEfectivo = solicitud.montoPagadoCop() != null
                     ? solicitud.montoPagadoCop() : total;
         } else if (solicitud.metodoPago() == MetodoPago.TRANSFERENCIA) {
             montoTransferencia = total;
-        } else if (solicitud.metodoPago() == MetodoPago.CREDITO) {
-            montoCredito = total;
+        }
+        if (montoCredito.compareTo(total) > 0) {
+            throw new ReglaNegocioExcepcion("El monto a crédito no puede superar el total de la venta");
+        }
+        if (creditoMixto.signum() > 0
+                && montoEfectivo.add(montoTransferencia).add(montoCredito).compareTo(total) != 0) {
+            throw new ReglaNegocioExcepcion("El desglose del pago mixto con crédito debe coincidir con el total de la venta");
         }
 
         venta.setMontoPagadoCop(montoEfectivo);
@@ -184,47 +209,36 @@ public class VentaServicio {
             clienteRepositorio.save(cliente);
         }
 
+        Usuario usuarioActual = obtenerUsuarioAutenticado();
+        venta.setVendedor(usuarioActual);
         Venta guardada = ventaRepositorio.save(venta);
         log.info("Venta creada: id={}, numeroVenta={}, total={}, items={}",
                 guardada.getId(), guardada.getNumeroVenta(), guardada.getTotalCop(), items.size());
 
         final BigDecimal totalFinal = total;
 
-        String nombreUsuarioActual = SecurityContextHolder.getContext()
-                .getAuthentication().getName();
-        Usuario usuarioActual = usuarioRepositorio.buscarPorNombreUsuario(nombreUsuarioActual)
-                .orElse(null);
         Long cajeraId = usuarioActual != null ? usuarioActual.getId() : null;
 
         cajaServicio.registrarIngresoPorVenta(cajeraId, totalFinal, guardada.getId(),
                 montoEfectivo, montoTransferencia, montoCredito);
 
-        if (solicitud.metodoPago() == MetodoPago.CREDITO && venta.getCliente() != null) {
-            creditoRepositorio.buscarActivoPorCliente(venta.getCliente().getId())
-                    .ifPresentOrElse(
-                            credito -> {
-                                credito.setMontoTotalCop(
-                                        credito.getMontoTotalCop().add(totalFinal));
-                                creditoRepositorio.save(credito);
-                                // Actualizar saldo en cliente
-                                venta.getCliente().setCupoCreditoCop(credito.getMontoTotalCop());
-                                venta.getCliente().setSaldoCreditoCop(
-                                        credito.getMontoTotalCop().subtract(credito.getMontoPagadoCop()));
-                                clienteRepositorio.save(venta.getCliente());
-                            },
-                            () -> {
-                                Credito nuevoCredito = Credito.builder()
-                                        .cliente(venta.getCliente())
-                                        .montoTotalCop(totalFinal)
-                                        .estaActivo(true)
-                                        .build();
-                                venta.getCliente().setCreditoHabilitado(true);
-                                venta.getCliente().setCupoCreditoCop(totalFinal);
-                                venta.getCliente().setSaldoCreditoCop(totalFinal);
-                                clienteRepositorio.save(venta.getCliente());
-                                creditoRepositorio.save(nuevoCredito);
-                            }
-                    );
+        if (montoCredito.signum() > 0) {
+            Cliente cliente = venta.getCliente();
+            Credito credito = creditoRepositorio.buscarActivoPorCliente(cliente.getId())
+                    .orElseGet(() -> Credito.builder().cliente(cliente).montoTotalCop(BigDecimal.ZERO).build());
+            credito.setMontoTotalCop(credito.getMontoTotalCop().add(montoCredito));
+            cliente.setCreditoHabilitado(true);
+            cliente.setCupoCreditoCop(credito.getMontoTotalCop());
+            cliente.setSaldoCreditoCop(credito.getMontoTotalCop().subtract(credito.getMontoPagadoCop()));
+            Credito actualizado = creditoRepositorio.save(credito);
+            clienteRepositorio.save(cliente);
+
+            pagoCreditoRepositorio.save(PagoCredito.builder()
+                    .credito(actualizado)
+                    .montoCop(montoCredito.negate())
+                    .notas(notaCargoVenta(guardada.getId()))
+                    .registradoPor(usuarioActual)
+                    .build());
         }
 
         // numeroVenta lo rellena un trigger de PostgreSQL DESPUÉS del INSERT;
@@ -236,13 +250,28 @@ public class VentaServicio {
     //Anula una venta y revierte el stock.
     @Transactional
     public VentaRespuestaDTO anular(Long ventaId, AnulacionDTO solicitud) {
-        Venta venta = ventaRepositorio.findById(ventaId)
+        Venta venta = ventaRepositorio.buscarParaAnular(ventaId)
                 .orElseThrow(() -> new RecursoNoEncontradoExcepcion(
                         "No se encontró la venta con id: " + ventaId));
 
         if (venta.getEstado() == EstadoVenta.ANULADA) {
-            throw new ReglaNegocioExcepcion(
-                    "La venta ya está anulada");
+            throw new ReglaNegocioExcepcion("La venta ya está anulada");
+        }
+
+        Usuario usuario = obtenerUsuarioAutenticado();
+        if (!tienePermisoParaAnular(venta, usuario)) {
+            throw new ReglaNegocioExcepcion("No tienes permiso para anular esta venta");
+        }
+        if (devolucionVentaRepositorio.existsByItemVentaVentaId(ventaId)) {
+            throw new ReglaNegocioExcepcion("La venta tiene devoluciones registradas y no se puede anular");
+        }
+        boolean tieneCredito = tieneFinanciacion(venta);
+        Credito credito = tieneCredito ? validarCreditoParaAnular(venta) : null;
+        var cajaAbierta = tieneCredito ? Optional.<SesionCaja>empty()
+                : sesionCajaRepositorio.buscarSesionAbiertaPorCajera(usuario.getId());
+        if (usuario.getRol() == RolUsuario.CAJERA && cajaAbierta
+                .filter(caja -> esCajaDeLaVenta(venta, caja)).isEmpty()) {
+            throw new ReglaNegocioExcepcion("Solo puedes anular ventas registradas en tu caja abierta");
         }
 
         // Revertir stock de cada item
@@ -270,44 +299,44 @@ public class VentaServicio {
             clienteRepositorio.save(cliente);
         }
 
-        // Registrar egreso en caja por devolución
-        String nombreUsuario = SecurityContextHolder.getContext()
-                .getAuthentication().getName();
-        Usuario usuario = usuarioRepositorio.buscarPorNombreUsuario(nombreUsuario)
-                .orElse(null);
-
-        if (usuario != null) {
-            sesionCajaRepositorio.buscarSesionAbiertaPorCajera(usuario.getId())
-                    .ifPresent(sesion -> {
-                        // Descontar del total de ventas
-                        sesion.setTotalVentasCop(
-                                sesion.getTotalVentasCop().subtract(venta.getTotalCop())
-                                        .max(BigDecimal.ZERO));
-
-                        // Descontar del desglose por método
-                        sesion.setTotalEfectivoCop(
-                                sesion.getTotalEfectivoCop().subtract(venta.getMontoPagadoCop())
-                                        .max(BigDecimal.ZERO));
-                        sesion.setTotalTransferenciaCop(
-                                sesion.getTotalTransferenciaCop().subtract(venta.getMontoTransferenciaCop())
-                                        .max(BigDecimal.ZERO));
-                        sesion.setTotalCreditoCop(
-                                sesion.getTotalCreditoCop().subtract(venta.getMontoCreditoCop())
-                                        .max(BigDecimal.ZERO));
-
-                        // Registrar movimiento de egreso
-                        movimientoCajaRepositorio.save(MovimientoCaja.builder()
-                                .sesion(sesion)
-                                .tipo(TipoMovimientoCaja.EGRESO_DUENO)
-                                .montoCop(venta.getTotalCop())
-                                .descripcion("Anulación venta #" + ventaId + " - " + solicitud.razon())
-                                .ventaId(ventaId)
-                                .registradoPor(usuario)
-                                .build());
-
-                        sesionCajaRepositorio.save(sesion);
-                    });
+        if (credito != null) {
+            SesionCaja cajaOrigen = buscarCajaOrigenParaAnular(ventaId);
+            if (cajaOrigen.getTotalVentasCop().compareTo(venta.getTotalCop()) < 0
+                    || cajaOrigen.getTotalEfectivoCop().compareTo(venta.getMontoPagadoCop()) < 0
+                    || cajaOrigen.getTotalTransferenciaCop().compareTo(venta.getMontoTransferenciaCop()) < 0
+                    || cajaOrigen.getTotalCreditoCop().compareTo(venta.getMontoCreditoCop()) < 0) {
+                throw new ReglaNegocioExcepcion("Los totales de la caja de origen no permiten revertir esta venta");
+            }
+            cajaAbierta = Optional.of(cajaOrigen);
+            revertirCargoDeCredito(credito, venta, usuario);
         }
+
+        cajaAbierta.ifPresent(sesion -> {
+            sesion.setTotalVentasCop(
+                    sesion.getTotalVentasCop().subtract(venta.getTotalCop())
+                            .max(BigDecimal.ZERO));
+            sesion.setTotalEfectivoCop(
+                    sesion.getTotalEfectivoCop().subtract(venta.getMontoPagadoCop())
+                            .max(BigDecimal.ZERO));
+            sesion.setTotalTransferenciaCop(
+                    sesion.getTotalTransferenciaCop().subtract(venta.getMontoTransferenciaCop())
+                            .max(BigDecimal.ZERO));
+            sesion.setTotalCreditoCop(
+                    sesion.getTotalCreditoCop().subtract(venta.getMontoCreditoCop())
+                            .max(BigDecimal.ZERO));
+
+            movimientoCajaRepositorio.save(MovimientoCaja.builder()
+                    .sesion(sesion)
+                    .tipo(TipoMovimientoCaja.EGRESO_DUENO)
+                    .montoCop(tieneCredito ? venta.getMontoPagadoCop().add(venta.getMontoTransferenciaCop())
+                            : venta.getTotalCop())
+                    .descripcion("Anulación venta #" + ventaId + " - " + solicitud.razon())
+                    .ventaId(ventaId)
+                    .registradoPor(usuario)
+                    .build());
+
+            sesionCajaRepositorio.save(sesion);
+        });
 
         venta.setEstado(EstadoVenta.ANULADA);
         venta.setRazonAnulacion(solicitud.razon());
@@ -316,6 +345,61 @@ public class VentaServicio {
         Venta anulada = ventaRepositorio.save(venta);
         log.info("Venta anulada: id={}, razón={}", ventaId, solicitud.razon());
         return aDTO(anulada);
+    }
+
+    private Credito validarCreditoParaAnular(Venta venta) {
+        if (venta.getCliente() == null || venta.getMontoCreditoCop().signum() <= 0) {
+            throw new ReglaNegocioExcepcion("No se encontró el cargo en cartera de esta venta");
+        }
+
+        Long clienteId = venta.getCliente().getId();
+        clienteRepositorio.buscarParaVentaACredito(clienteId)
+                .orElseThrow(() -> new ReglaNegocioExcepcion("No se encontró el cliente de esta venta"));
+        Credito credito = creditoRepositorio.buscarActivoPorCliente(clienteId)
+                .orElseThrow(() -> new ReglaNegocioExcepcion("La venta no tiene un cargo en una cartera activa"));
+        BigDecimal financiado = venta.getMontoCreditoCop();
+        if (!pagoCreditoRepositorio.existsByCreditoIdAndNotasAndMontoCop(
+                credito.getId(), notaCargoVenta(venta.getId()), financiado.negate())) {
+            throw new ReglaNegocioExcepcion("No se encontró el cargo en cartera de esta venta");
+        }
+        if (credito.getMontoPagadoCop().signum() > 0) {
+            throw new ReglaNegocioExcepcion("No se puede anular: el crédito del cliente ya tiene abonos");
+        }
+        if (credito.getMontoTotalCop().compareTo(financiado) < 0) {
+            throw new ReglaNegocioExcepcion("El saldo de cartera es menor que el cargo asociado a la venta");
+        }
+        return credito;
+    }
+
+    private SesionCaja buscarCajaOrigenParaAnular(Long ventaId) {
+        Long sesionId = movimientoCajaRepositorio.findByVentaIdAndTipo(ventaId, TipoMovimientoCaja.VENTA)
+                .map(movimiento -> movimiento.getSesion().getId())
+                .orElseThrow(() -> new ReglaNegocioExcepcion("No se encontró la caja de origen de la venta"));
+        return sesionCajaRepositorio.buscarParaActualizar(sesionId)
+                .filter(SesionCaja::isEstaAbierta)
+                .orElseThrow(() -> new ReglaNegocioExcepcion("La caja de origen debe estar abierta para anular la venta"));
+    }
+
+    private void revertirCargoDeCredito(Credito credito, Venta venta, Usuario usuario) {
+        BigDecimal financiado = venta.getMontoCreditoCop();
+        BigDecimal nuevoTotal = credito.getMontoTotalCop().subtract(financiado);
+        credito.setMontoTotalCop(nuevoTotal);
+        credito.getCliente().setCupoCreditoCop(nuevoTotal);
+        credito.getCliente().setSaldoCreditoCop(nuevoTotal);
+        creditoRepositorio.save(credito);
+        clienteRepositorio.save(credito.getCliente());
+
+        pagoCreditoRepositorio.save(PagoCredito.builder()
+                .credito(credito)
+                .montoCop(financiado)
+                .metodoPago(PagoCredito.REVERSO_VENTA)
+                .notas("Reversión de venta POS #" + venta.getId())
+                .registradoPor(usuario)
+                .build());
+    }
+
+    private String notaCargoVenta(Long ventaId) {
+        return "DEUDA: Venta POS #" + ventaId;
     }
 
     //Obtiene una venta por su id.
@@ -345,10 +429,26 @@ public class VentaServicio {
     //Ventas del día.
     @Transactional(readOnly = true)
     public Page<VentaRespuestaDTO> ventasDeHoy(Pageable pageable) {
-        OffsetDateTime inicioDia = LocalDate.now()
-                .atStartOfDay()
-                .atOffset(ZoneOffset.of("-05:00"));
-        return ventaRepositorio.ventasDeHoy(inicioDia, pageable).map(this::aDTO);
+        Usuario usuario = usuarioParaConsultarVentas();
+        Long vendedorId = usuario.getRol() == RolUsuario.DUENO ? null : usuario.getId();
+        OffsetDateTime inicioDia = LocalDate.now(ZONA_CO).atStartOfDay().atOffset(ZONA_CO);
+        return ventaRepositorio.ventasDeHoy(inicioDia, inicioDia.plusDays(1), vendedorId, pageable).map(this::aDTO);
+    }
+
+    @Transactional(readOnly = true)
+    public ResumenVentasHoyDTO resumirMisVentasDeHoy() {
+        Usuario usuario = usuarioParaConsultarVentas();
+        OffsetDateTime inicioDia = LocalDate.now(ZONA_CO).atStartOfDay().atOffset(ZONA_CO);
+        return ventaRepositorio.resumirVentasDeVendedor(usuario.getId(), inicioDia, inicioDia.plusDays(1));
+    }
+
+    private Usuario usuarioParaConsultarVentas() {
+        Usuario usuario = obtenerUsuarioAutenticado();
+        if (usuario == null || usuario.getId() == null
+                || (usuario.getRol() != RolUsuario.DUENO && usuario.getRol() != RolUsuario.CAJERA)) {
+            throw new AccessDeniedException("No tienes permiso para consultar las ventas del día");
+        }
+        return usuario;
     }
 
     // ── Helpers privados ──────────────────────────────────────
@@ -400,6 +500,45 @@ public class VentaServicio {
                 venta.getRazonAnulacion(),
                 venta.getPuntosGanados(),
                 itemsDTO,
-                venta.getCreadoEn());
+                venta.getCreadoEn(),
+                calcularPuedeAnular(venta));
+    }
+
+    private boolean calcularPuedeAnular(Venta venta) {
+        Usuario usuario = obtenerUsuarioAutenticado();
+        if (!tienePermisoParaAnular(venta, usuario)
+                || devolucionVentaRepositorio.existsByItemVentaVentaId(venta.getId())) {
+            return false;
+        }
+        return usuario.getRol() == RolUsuario.DUENO
+                || sesionCajaRepositorio.buscarSesionAbiertaPorCajera(usuario.getId())
+                        .filter(caja -> esCajaDeLaVenta(venta, caja)).isPresent();
+    }
+
+    private Usuario obtenerUsuarioAutenticado() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.getPrincipal() instanceof Usuario usuario
+                ? usuario : null;
+    }
+
+    private boolean tienePermisoParaAnular(Venta venta, Usuario usuario) {
+        if (usuario == null || venta.getEstado() != EstadoVenta.COMPLETADA) {
+            return false;
+        }
+        return usuario.getRol() == RolUsuario.DUENO
+                || (usuario.getRol() == RolUsuario.CAJERA
+                    && usuario.isPuedeAnularVenta()
+                    && venta.getVendedor() != null
+                    && usuario.getId().equals(venta.getVendedor().getId())
+                    && !tieneFinanciacion(venta));
+    }
+
+    private boolean tieneFinanciacion(Venta venta) {
+        return venta.getMetodoPago() == MetodoPago.CREDITO || venta.getMontoCreditoCop().signum() > 0;
+    }
+
+    private boolean esCajaDeLaVenta(Venta venta, SesionCaja caja) {
+        return movimientoCajaRepositorio.existsBySesionIdAndVentaIdAndTipo(
+                caja.getId(), venta.getId(), TipoMovimientoCaja.VENTA);
     }
 }
