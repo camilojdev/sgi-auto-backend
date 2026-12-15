@@ -11,6 +11,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -35,6 +37,17 @@ class ProductoServicioPrueba {
     private Producto productoPrueba;
     private ProductoCrearDTO solicitudCrear;
     private ProductoRespuestaDTO respuestaPrueba;
+
+    @Test
+    void buscarParaInventario_conservaLaPaginaYEscapaCaracteresDelCodigo() {
+        var pagina = PageRequest.of(1, 20);
+        when(productoRepositorio.buscarParaInventario("%ALT!_!%!!%", true, pagina)).thenReturn(Page.empty(pagina));
+
+        var resultado = productoServicio.buscarParaInventario(" ALT_%! ", pagina, true);
+
+        assertThat(resultado.getNumber()).isEqualTo(1);
+        verify(productoRepositorio).buscarParaInventario("%ALT!_!%!!%", true, pagina);
+    }
 
     @BeforeEach
     void configurar() {

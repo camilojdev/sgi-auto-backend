@@ -106,6 +106,16 @@ public class ProductoServicio {
     }
 
     @Transactional(readOnly = true)
+    public Page<ProductoRespuestaDTO> buscarParaInventario(String termino, Pageable pageable, boolean incluirInactivos) {
+        String texto = termino == null ? "" : termino.strip();
+        if (texto.length() < 2) {
+            return listarTodos(pageable, incluirInactivos);
+        }
+        String patron = "%" + texto.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        return productoRepositorio.buscarParaInventario(patron, incluirInactivos, pageable).map(productoMapper::aDTO);
+    }
+
+    @Transactional(readOnly = true)
     public ProductoRespuestaDTO obtenerPorId(Long id) {
         return productoMapper.aDTO(buscarProductoOLanzar(id));
     }

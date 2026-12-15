@@ -4,6 +4,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -46,7 +47,8 @@ public interface ProductoRepositorio extends JpaRepository<Producto, Long> {
     @Query("SELECT COUNT(p) > 0 FROM Producto p WHERE p.numeroInterno = :numeroInterno AND p.id <> :id AND p.eliminadoEn IS NULL")
     boolean existePorNumeroInternoExcluyendoId(@Param("numeroInterno") String numeroInterno, @Param("id") Long id);
 
-    @Query("SELECT p FROM Producto p WHERE p.estaActivo = true AND p.eliminadoEn IS NULL ORDER BY p.nombre")
+    @EntityGraph(attributePaths = {"categoria", "proveedor"})
+    @Query("SELECT p FROM Producto p WHERE p.estaActivo = true AND p.eliminadoEn IS NULL ORDER BY p.nombre, p.id")
     Page<Producto> listarActivos(Pageable pageable);
 
     @Query("SELECT p FROM Producto p WHERE p.estaActivo = true AND p.eliminadoEn IS NULL AND p.stockActual <= p.stockMinimo")
@@ -55,6 +57,19 @@ public interface ProductoRepositorio extends JpaRepository<Producto, Long> {
     @Query("SELECT p FROM Producto p WHERE p.estaActivo = true AND p.eliminadoEn IS NULL AND p.mostrarEnListaPrecios = true ORDER BY p.nombre")
     List<Producto> listarParaListaPrecios();
 
-    @Query("SELECT p FROM Producto p WHERE p.eliminadoEn IS NULL ORDER BY p.nombre")
+    @EntityGraph(attributePaths = {"categoria", "proveedor"})
+    @Query("SELECT p FROM Producto p WHERE p.eliminadoEn IS NULL ORDER BY p.nombre, p.id")
     Page<Producto> listarTodosIncluyendoInactivos(Pageable pageable);
+
+    @EntityGraph(attributePaths = {"categoria", "proveedor"})
+    @Query("""
+        SELECT p FROM Producto p WHERE p.eliminadoEn IS NULL
+          AND (:incluirInactivos = true OR p.estaActivo = true)
+          AND (LOWER(p.nombre) LIKE LOWER(:patron) ESCAPE '!'
+            OR LOWER(p.codigo) LIKE LOWER(:patron) ESCAPE '!'
+            OR LOWER(p.numeroInterno) LIKE LOWER(:patron) ESCAPE '!')
+        ORDER BY p.nombre, p.id
+        """)
+    Page<Producto> buscarParaInventario(@Param("patron") String patron,
+                                      @Param("incluirInactivos") boolean incluirInactivos, Pageable pageable);
 }
