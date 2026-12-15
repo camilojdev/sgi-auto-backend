@@ -43,9 +43,10 @@ public class ProductoControlador {
             "(!#incluirInactivos or hasRole('DUENO') or authentication.principal.puedeGestionarInventario)")
     public ResponseEntity<ApiRespuesta<Page<ProductoRespuestaDTO>>> listar(
             @PageableDefault(size = 20) Pageable pageable,
-            @RequestParam(defaultValue = "false") boolean incluirInactivos) {
+            @RequestParam(defaultValue = "false") boolean incluirInactivos,
+            @RequestParam(required = false) String q) {
         return ResponseEntity.ok(
-                ApiRespuesta.exitoso(productoServicio.listarTodos(pageable, incluirInactivos)));
+                ApiRespuesta.exitoso(productoServicio.buscarParaInventario(q, pageable, incluirInactivos)));
     }
 
     @DeleteMapping("/{id}")
