@@ -68,6 +68,10 @@ public class Usuario extends EntidadBase implements UserDetails {
     @Builder.Default
     private boolean puedeGestionarCredito = false;
 
+    @Column(name = "puede_editar_precios_pos", nullable = false)
+    @Builder.Default
+    private boolean puedeEditarPreciosPos = false;
+
     @Column(name = "puede_gestionar_inventario", nullable = false)
     @Builder.Default
     private boolean puedeGestionarInventario = false;

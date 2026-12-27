@@ -1,6 +1,7 @@
 package com.sgi.auto.pos.dto;
 
 import com.sgi.auto.pos.MetodoPago;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
@@ -19,7 +20,7 @@ public record VentaCrearDTO(
         MetodoPago metodoPago,
 
         @NotEmpty(message = "La venta debe tener al menos un producto")
-        List<ItemVentaDTO> items,
+        List<@NotNull @Valid ItemVentaDTO> items,
 
         BigDecimal descuentoCop,
         BigDecimal puntosCanjeadosCop,
@@ -31,7 +32,8 @@ public record VentaCrearDTO(
     public record ItemVentaDTO(
             @NotNull Long productoId,
             @Min(1) int cantidad,
-            @NotNull BigDecimal precioUnitarioCop,
-            BigDecimal descuentoUnitarioCop
+            @NotNull @PositiveOrZero @Digits(integer = 12, fraction = 2) BigDecimal precioUnitarioCop,
+            @PositiveOrZero BigDecimal descuentoUnitarioCop,
+            @Size(max = 200) String motivoAjustePrecio
     ) {}
 }

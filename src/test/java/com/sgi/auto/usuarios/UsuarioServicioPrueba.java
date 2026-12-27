@@ -99,7 +99,8 @@ class UsuarioServicioPrueba {
                                 false,
                                 false,
                                 true,
-                                null
+                                null,
+                                false
                         )
                 );
 
@@ -193,7 +194,8 @@ class UsuarioServicioPrueba {
                                 false,
                                 false,
                                 true,
-                                null
+                                null,
+                                false
                         )
                 );
 
@@ -232,11 +234,9 @@ class UsuarioServicioPrueba {
         when(usuarioRepositorio.findById(3L))
                 .thenReturn(Optional.of(mecanico));
 
-        /*
-         * PermisosActualizarDTO ahora requiere 6 booleanos.
-         */
         PermisosActualizarDTO permisos =
                 new PermisosActualizarDTO(
+                        true,
                         true,
                         true,
                         true,
@@ -281,13 +281,11 @@ class UsuarioServicioPrueba {
                                 true,
                                 false,
                                 true,
-                                null
+                                null,
+                                false
                         )
                 );
 
-        /*
-         * PermisosActualizarDTO ahora requiere 6 booleanos.
-         */
         PermisosActualizarDTO nuevosPermisos =
                 new PermisosActualizarDTO(
                         true,
@@ -295,11 +293,13 @@ class UsuarioServicioPrueba {
                         false,
                         true,
                         false,
-                        false
+                        false,
+                        true
                 );
 
         usuarioServicio.actualizarPermisos(1L, nuevosPermisos);
 
+        assertThat(usuarioCajera.isPuedeEditarPreciosPos()).isTrue();
         assertThat(usuarioCajera.isPuedeAplicarDescuento())
                 .isTrue();
 
@@ -377,7 +377,8 @@ class UsuarioServicioPrueba {
                                 false,
                                 false,
                                 true,
-                                null
+                                null,
+                                false
                         )
                 );
 
