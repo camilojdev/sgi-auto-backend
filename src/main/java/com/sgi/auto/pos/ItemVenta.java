@@ -35,6 +35,12 @@ public class ItemVenta {
     @Column(name = "precio_unitario_cop", nullable = false, precision = 14, scale = 2)
     private BigDecimal precioUnitarioCop;
 
+    @Column(name = "precio_lista_cop", precision = 14, scale = 2)
+    private BigDecimal precioListaCop;
+
+    @Column(name = "motivo_ajuste_precio", length = 200)
+    private String motivoAjustePrecio;
+
     @Column(name = "descuento_unitario_cop", nullable = false, precision = 14, scale = 2)
     @Builder.Default
     private BigDecimal descuentoUnitarioCop = BigDecimal.ZERO;

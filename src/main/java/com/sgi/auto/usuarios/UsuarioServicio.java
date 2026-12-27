@@ -102,6 +102,7 @@ public class UsuarioServicio {
         usuario.setPuedeVerReportes(permisos.puedeVerReportes());
         usuario.setPuedeGestionarCredito(permisos.puedeGestionarCredito());
         usuario.setPuedeGestionarInventario(permisos.puedeGestionarInventario());
+        usuario.setPuedeEditarPreciosPos(permisos.puedeEditarPreciosPos());
 
         Usuario actualizado = usuarioRepositorio.save(usuario);
         log.info("Permisos actualizados para usuario: nombreUsuario={}", actualizado.getNombreUsuario());

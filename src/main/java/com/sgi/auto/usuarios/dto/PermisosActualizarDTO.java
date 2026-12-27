@@ -6,5 +6,6 @@ public record PermisosActualizarDTO(
         boolean puedeCerrarCaja,
         boolean puedeVerReportes,
         boolean puedeGestionarCredito,
-        boolean puedeGestionarInventario
+        boolean puedeGestionarInventario,
+        boolean puedeEditarPreciosPos
 ) {}

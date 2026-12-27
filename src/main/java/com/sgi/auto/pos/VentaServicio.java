@@ -82,6 +82,11 @@ public class VentaServicio {
             throw new ReglaNegocioExcepcion("Selecciona un cliente para registrar el monto a crédito");
         }
 
+        Usuario usuarioActual = obtenerUsuarioAutenticado();
+        boolean puedeEditarPrecios = usuarioActual != null
+                && (usuarioActual.getRol() == RolUsuario.DUENO
+                    || (usuarioActual.getRol() == RolUsuario.CAJERA && usuarioActual.isPuedeEditarPreciosPos()));
+
         Venta venta = new Venta();
         venta.setClaveIdempotencia(solicitud.claveIdempotencia());
 
@@ -97,6 +102,15 @@ public class VentaServicio {
                 solicitud.puntosCanjeadosCop() != null
                         ? solicitud.puntosCanjeadosCop()
                         : BigDecimal.ZERO);
+
+        if (venta.getDescuentoCop().signum() < 0 || venta.getPuntosCanjeadosCop().signum() < 0) {
+            throw new ReglaNegocioExcepcion("Los descuentos y puntos canjeados no pueden ser negativos");
+        }
+        if (venta.getDescuentoCop().signum() > 0 && !puedeEditarPrecios
+                && (usuarioActual == null || usuarioActual.getRol() != RolUsuario.CAJERA
+                    || !usuarioActual.isPuedeAplicarDescuento())) {
+            throw new ReglaNegocioExcepcion("No tienes permiso para aplicar descuentos");
+        }
 
         if (solicitud.clienteId() != null) {
             var clienteEncontrado = requiereCliente
@@ -132,6 +146,25 @@ public class VentaServicio {
                     ? itemDTO.descuentoUnitarioCop()
                     : BigDecimal.ZERO;
 
+            BigDecimal precioLista = producto.getPrecioVentaDetal();
+            boolean precioEditado = itemDTO.precioUnitarioCop().compareTo(precioLista) != 0;
+            String motivoAjuste = itemDTO.motivoAjustePrecio();
+            if (precioEditado && (motivoAjuste == null || motivoAjuste.isBlank())) {
+                throw new ReglaNegocioExcepcion("Verifica el precio de '" + producto.getNombre()
+                        + "'. Si cambió en inventario, vuelve a agregar el producto. Para ajustar el precio, indica el motivo");
+            }
+            if (precioEditado && itemDTO.precioUnitarioCop().signum() <= 0) {
+                throw new ReglaNegocioExcepcion("El precio editado debe ser mayor a cero");
+            }
+            if (precioEditado && !puedeEditarPrecios) {
+                throw new ReglaNegocioExcepcion("No tienes permiso para editar precios en el POS");
+            }
+            if (descuentoUnitario.compareTo(itemDTO.precioUnitarioCop()) > 0
+                    || (descuentoUnitario.signum() > 0 && !puedeEditarPrecios
+                        && (usuarioActual == null || usuarioActual.getRol() != RolUsuario.CAJERA
+                            || !usuarioActual.isPuedeAplicarDescuento()))) {
+                throw new ReglaNegocioExcepcion("El descuento unitario no está permitido");
+            }
             BigDecimal subtotalItem = itemDTO.precioUnitarioCop()
                     .subtract(descuentoUnitario)
                     .multiply(BigDecimal.valueOf(itemDTO.cantidad()));
@@ -143,6 +176,8 @@ public class VentaServicio {
                     .codigoProductoSnapshot(producto.getCodigo())
                     .cantidad(itemDTO.cantidad())
                     .precioUnitarioCop(itemDTO.precioUnitarioCop())
+                    .precioListaCop(precioLista)
+                    .motivoAjustePrecio(precioEditado ? motivoAjuste.strip() : null)
                     .descuentoUnitarioCop(descuentoUnitario)
                     .subtotalCop(subtotalItem)
                     .build();
@@ -189,17 +224,22 @@ public class VentaServicio {
         if (montoCredito.compareTo(total) > 0) {
             throw new ReglaNegocioExcepcion("El monto a crédito no puede superar el total de la venta");
         }
-        if (creditoMixto.signum() > 0
+        if (montoEfectivo.signum() < 0 || montoTransferencia.signum() < 0) {
+            throw new ReglaNegocioExcepcion("Los montos de pago no pueden ser negativos");
+        }
+        if (solicitud.metodoPago() == MetodoPago.EFECTIVO && montoEfectivo.compareTo(total) < 0) {
+            throw new ReglaNegocioExcepcion("El efectivo recibido no cubre el total de la venta");
+        }
+        if (solicitud.metodoPago() == MetodoPago.MIXTO
                 && montoEfectivo.add(montoTransferencia).add(montoCredito).compareTo(total) != 0) {
-            throw new ReglaNegocioExcepcion("El desglose del pago mixto con crédito debe coincidir con el total de la venta");
+            throw new ReglaNegocioExcepcion("El desglose del pago mixto debe coincidir con el total de la venta");
         }
 
         venta.setMontoPagadoCop(montoEfectivo);
         venta.setMontoTransferenciaCop(montoTransferencia);
         venta.setMontoCreditoCop(montoCredito);
-        venta.setVueltoCop(montoEfectivo.subtract(
-                        solicitud.metodoPago() == MetodoPago.EFECTIVO ? total : BigDecimal.ZERO)
-                .max(BigDecimal.ZERO));
+        venta.setVueltoCop(solicitud.metodoPago() == MetodoPago.EFECTIVO
+                ? montoEfectivo.subtract(total) : BigDecimal.ZERO);
 
         if (venta.getCliente() != null) {
             int puntosGanados = total.multiply(FACTOR_PUNTOS).intValue();
@@ -209,7 +249,6 @@ public class VentaServicio {
             clienteRepositorio.save(cliente);
         }
 
-        Usuario usuarioActual = obtenerUsuarioAutenticado();
         venta.setVendedor(usuarioActual);
         Venta guardada = ventaRepositorio.save(venta);
         log.info("Venta creada: id={}, numeroVenta={}, total={}, items={}",
@@ -481,7 +520,9 @@ public class VentaServicio {
                         item.getCodigoProductoSnapshot(),
                         item.getCantidad(),
                         item.getPrecioUnitarioCop(),
-                        item.getSubtotalCop()))
+                        item.getSubtotalCop(),
+                        item.getPrecioListaCop(),
+                        item.getMotivoAjustePrecio()))
                 .toList();
 
         return new VentaRespuestaDTO(
