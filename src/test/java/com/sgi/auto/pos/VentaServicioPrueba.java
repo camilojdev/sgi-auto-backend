@@ -84,7 +84,7 @@ class VentaServicioPrueba {
                 List.of(new VentaCrearDTO.ItemVentaDTO(
                         1L, 2,
                         new BigDecimal("65000"),
-                        BigDecimal.ZERO)),
+                        BigDecimal.ZERO, null)),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
                 new BigDecimal("150000"),
@@ -124,6 +124,51 @@ class VentaServicioPrueba {
         assertThat(resultado.vueltoCop()).isEqualByComparingTo("20000");
         assertThat(productoPrueba.getStockActual()).isEqualTo(8);
         verify(movimientoStockRepositorio).save(any());
+    }
+
+    @Test
+    void crear_precioEditadoPorCajeraAutorizada_usaElPrecioFinalParaLaVentaYCaja() {
+        Usuario cajera = Usuario.builder().rol(RolUsuario.CAJERA).puedeEditarPreciosPos(true).build();
+        cajera.setId(8L);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(cajera, null));
+        when(productoRepositorio.findById(1L)).thenReturn(Optional.of(productoPrueba));
+        when(ventaRepositorio.save(any(Venta.class))).thenAnswer(invocacion -> {
+            Venta venta = invocacion.getArgument(0);
+            venta.setId(5L);
+            return venta;
+        });
+
+        VentaRespuestaDTO resultado = ventaServicio.crear(solicitudConPrecioEditado());
+
+        assertThat(resultado.totalCop()).isEqualByComparingTo("120000");
+        assertThat(resultado.vueltoCop()).isEqualByComparingTo("30000");
+        assertThat(resultado.items().getFirst().precioListaCop()).isEqualByComparingTo("65000");
+        assertThat(resultado.items().getFirst().motivoAjustePrecio()).isEqualTo("Descuento acordado");
+        assertThat(productoPrueba.getStockActual()).isEqualTo(8);
+        assertThat(productoPrueba.getPrecioVentaDetal()).isEqualByComparingTo("65000");
+        verify(cajaServicio).registrarIngresoPorVenta(eq(8L), eq(new BigDecimal("120000")),
+                eq(5L), eq(new BigDecimal("150000")), eq(BigDecimal.ZERO), eq(BigDecimal.ZERO));
+    }
+
+    @Test
+    void crear_precioEditadoPorCajeraSinPermiso_rechazaLaVenta() {
+        Usuario cajera = Usuario.builder().rol(RolUsuario.CAJERA).build();
+        cajera.setId(8L);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(cajera, null));
+        when(productoRepositorio.findById(1L)).thenReturn(Optional.of(productoPrueba));
+
+        assertThatThrownBy(() -> ventaServicio.crear(solicitudConPrecioEditado()))
+                .isInstanceOf(ReglaNegocioExcepcion.class)
+                .hasMessageContaining("No tienes permiso para editar precios");
+        assertThat(productoPrueba.getStockActual()).isEqualTo(10);
+        verify(ventaRepositorio, never()).save(any());
+        verifyNoInteractions(cajaServicio, movimientoStockRepositorio);
+    }
+
+    private VentaCrearDTO solicitudConPrecioEditado() {
+        return new VentaCrearDTO(claveIdempotencia, null, "Cliente general", MetodoPago.EFECTIVO,
+                List.of(new VentaCrearDTO.ItemVentaDTO(1L, 2, new BigDecimal("60000"), null, "Descuento acordado")),
+                null, null, new BigDecimal("150000"), null, null, null);
     }
 
     @Test

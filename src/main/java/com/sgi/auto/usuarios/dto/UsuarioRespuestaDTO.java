@@ -16,5 +16,6 @@ public record UsuarioRespuestaDTO(
         boolean puedeVerReportes,
         boolean puedeGestionarCredito,
         boolean estaActivo,
-        OffsetDateTime ultimoIngresoEn
+        OffsetDateTime ultimoIngresoEn,
+        boolean puedeEditarPreciosPos
 ) {}

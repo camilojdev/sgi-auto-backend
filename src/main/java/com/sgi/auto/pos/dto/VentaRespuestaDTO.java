@@ -32,6 +32,8 @@ public record VentaRespuestaDTO(
             String codigoProducto,
             int cantidad,
             BigDecimal precioUnitarioCop,
-            BigDecimal subtotalCop
+            BigDecimal subtotalCop,
+            BigDecimal precioListaCop,
+            String motivoAjustePrecio
     ) {}
 }

@@ -62,7 +62,8 @@ public class AuthServicio {
                 "puedeCerrarCaja",       usuario.isPuedeCerrarCaja(),
                 "puedeVerReportes",      usuario.isPuedeVerReportes(),
                 "puedeGestionarCredito", usuario.isPuedeGestionarCredito(),
-                "puedeGestionarInventario", usuario.isPuedeGestionarInventario()
+                "puedeGestionarInventario", usuario.isPuedeGestionarInventario(),
+                "puedeEditarPreciosPos", usuario.isPuedeEditarPreciosPos()
         );
 
         String token = jwtUtil.generarToken(
